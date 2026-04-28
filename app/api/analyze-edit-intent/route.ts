@@ -7,28 +7,37 @@ import { generateObject } from 'ai';
 import { z } from 'zod';
 // import type { FileManifest } from '@/types/file-manifest'; // Type is used implicitly through manifest parameter
 
-// Check if we're using Vercel AI Gateway
-const isUsingAIGateway = !!process.env.AI_GATEWAY_API_KEY;
-const aiGatewayBaseURL = 'https://ai-gateway.vercel.sh/v1';
+const hasAIGatewayKey = !!process.env.AI_GATEWAY_API_KEY;
+const forceAIGateway = process.env.AI_GATEWAY_FORCE === 'true';
+
+function hasDirectProviderKey(model: string) {
+  if (model.startsWith('google/')) return !!process.env.GEMINI_API_KEY;
+  if (model.startsWith('anthropic/')) return !!process.env.ANTHROPIC_API_KEY;
+  if (model === 'moonshotai/kimi-k2-instruct-0905' || model.includes('gpt-oss')) return !!process.env.GROQ_API_KEY;
+  if (model.startsWith('openai/')) return !!process.env.OPENAI_API_KEY;
+  return !!process.env.GROQ_API_KEY;
+}
+
+function shouldUseAIGatewayForModel(model: string) {
+  return hasAIGatewayKey && (forceAIGateway || !hasDirectProviderKey(model));
+}
 
 const groq = createGroq({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.GROQ_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : undefined,
+  apiKey: process.env.GROQ_API_KEY,
 });
 
 const anthropic = createAnthropic({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.ANTHROPIC_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/v1'),
+  apiKey: process.env.ANTHROPIC_API_KEY,
+  baseURL: process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/v1',
 });
 
 const openai = createOpenAI({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.OPENAI_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : process.env.OPENAI_BASE_URL,
+  apiKey: process.env.OPENAI_API_KEY,
+  baseURL: process.env.OPENAI_BASE_URL,
 });
 
 const googleGenerativeAI = createGoogleGenerativeAI({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.GEMINI_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : undefined,
+  apiKey: process.env.GEMINI_API_KEY,
 });
 
 // Schema for the AI's search plan - not file selection!
@@ -105,7 +114,9 @@ export async function POST(request: NextRequest) {
     
     // Select the appropriate AI model based on the request
     let aiModel;
-    if (model.startsWith('anthropic/')) {
+    if (shouldUseAIGatewayForModel(model)) {
+      aiModel = model;
+    } else if (model.startsWith('anthropic/')) {
       aiModel = anthropic(model.replace('anthropic/', ''));
     } else if (model.startsWith('openai/')) {
       if (model.includes('gpt-oss')) {

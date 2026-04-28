@@ -53,7 +53,7 @@ export abstract class SandboxProvider {
   abstract isAlive(): boolean;
   
   // Optional methods that providers can override
-  async setupViteApp(): Promise<void> {
+  async setupViteApp(skipStarterApp: boolean = false): Promise<void> {
     // Default implementation for setting up a Vite React app
     throw new Error('setupViteApp not implemented for this provider');
   }

@@ -1,60 +1,55 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { sandboxManager } from '@/lib/sandbox/sandbox-manager';
 
-declare global {
-  var activeSandbox: any;
-}
-
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
-    if (!global.activeSandbox) {
+    const { sandboxId } = await request.json().catch(() => ({}));
+    
+    // Try to get provider from manager or fallback to global Legacy state
+    let provider = sandboxId ? await sandboxManager.getOrCreateProvider(sandboxId) : sandboxManager.getActiveProvider();
+    
+    if (!provider && (global as any).activeSandboxProvider) {
+      provider = (global as any).activeSandboxProvider;
+    }
+
+    if (!provider) {
       return NextResponse.json({ 
         success: false, 
         error: 'No active sandbox' 
       }, { status: 400 });
     }
     
-    console.log('[create-zip] Creating project zip...');
+    console.log('[create-zip] Creating project zip for sandbox:', sandboxId || 'active');
     
-    // Create zip file in sandbox using standard commands
-    const zipResult = await global.activeSandbox.runCommand({
-      cmd: 'bash',
-      args: ['-c', `zip -r /tmp/project.zip . -x "node_modules/*" ".git/*" ".next/*" "dist/*" "build/*" "*.log"`]
-    });
+    // Create tarball in sandbox using standard commands through the provider
+    // Note: Vercel provider maps paths to /vercel/sandbox
+    const tarResult = await provider.runCommand('tar -czf /tmp/project.tar.gz --exclude="node_modules" --exclude=".git" --exclude=".next" --exclude="dist" --exclude="build" --exclude="*.log" .');
     
-    if (zipResult.exitCode !== 0) {
-      const error = await zipResult.stderr();
-      throw new Error(`Failed to create zip: ${error}`);
+    if (!tarResult.success) {
+      throw new Error(`Failed to create archive: ${tarResult.stderr}`);
     }
     
-    const sizeResult = await global.activeSandbox.runCommand({
-      cmd: 'bash',
-      args: ['-c', `ls -la /tmp/project.zip | awk '{print $5}'`]
-    });
+    const sizeResult = await provider.runCommand("ls -la /tmp/project.tar.gz | awk '{print $5}'");
+    const fileSize = sizeResult.stdout.trim();
+    console.log(`[create-zip] Created project.tar.gz (${fileSize} bytes)`);
     
-    const fileSize = await sizeResult.stdout();
-    console.log(`[create-zip] Created project.zip (${fileSize.trim()} bytes)`);
+    // Read the file and convert to base64
+    const readResult = await provider.runCommand('base64 /tmp/project.tar.gz');
     
-    // Read the zip file and convert to base64
-    const readResult = await global.activeSandbox.runCommand({
-      cmd: 'base64',
-      args: ['/tmp/project.zip']
-    });
-    
-    if (readResult.exitCode !== 0) {
-      const error = await readResult.stderr();
-      throw new Error(`Failed to read zip file: ${error}`);
+    if (!readResult.success) {
+      throw new Error(`Failed to read archive file: ${readResult.stderr}`);
     }
     
-    const base64Content = (await readResult.stdout()).trim();
+    const base64Content = readResult.stdout.trim().replace(/\s/g, '');
     
     // Create a data URL for download
-    const dataUrl = `data:application/zip;base64,${base64Content}`;
+    const dataUrl = `data:application/gzip;base64,${base64Content}`;
     
     return NextResponse.json({
       success: true,
       dataUrl,
-      fileName: 'vercel-sandbox-project.zip',
-      message: 'Zip file created successfully'
+      fileName: 'lovable-project.tar.gz',
+      message: 'Archive created successfully'
     });
     
   } catch (error) {
@@ -62,7 +57,7 @@ export async function POST() {
     return NextResponse.json(
       { 
         success: false, 
-        error: (error as Error).message 
+        error: error instanceof Error ? error.message : 'Failed to create zip' 
       }, 
       { status: 500 }
     );

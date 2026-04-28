@@ -20,7 +20,8 @@ export interface ProviderResolution {
 
 const aiGatewayApiKey = process.env.AI_GATEWAY_API_KEY;
 const aiGatewayBaseURL = 'https://ai-gateway.vercel.sh/v1';
-const isUsingAIGateway = !!aiGatewayApiKey;
+const forceAIGateway = process.env.AI_GATEWAY_FORCE === 'true';
+const isUsingAIGateway = !!aiGatewayApiKey && forceAIGateway;
 
 // Cache provider clients by a stable key to avoid recreating
 const clientCache = new Map<string, ProviderClient>();

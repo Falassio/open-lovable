@@ -1,16 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-
-declare global {
-  var activeSandbox: any;
-  var activeSandboxProvider: any;
-  var sandboxData: any;
-}
+import { sandboxManager } from '@/lib/sandbox/sandbox-manager';
 
 export async function POST(request: NextRequest) {
   try {
-    const { packages } = await request.json();
-    // sandboxId not used - using global sandbox
-    
+    const { packages, sandboxId } = await request.json();
+
     if (!packages || !Array.isArray(packages) || packages.length === 0) {
       return NextResponse.json({ 
         success: false, 
@@ -30,20 +24,19 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
     
-    // Log if duplicates were found
-    if (packages.length !== validPackages.length) {
-      console.log(`[install-packages] Cleaned packages: removed ${packages.length - validPackages.length} invalid/duplicate entries`);
-      console.log(`[install-packages] Original:`, packages);
-      console.log(`[install-packages] Cleaned:`, validPackages);
+    // Get active sandbox provider from manager or fallback to Legacy state
+    // Get or create active provider
+    let provider = null;
+    try {
+      provider = sandboxId ? await sandboxManager.getOrCreateProvider(sandboxId) : await sandboxManager.getOrCreateActiveProvider();
+    } catch (e) {
+      console.error('[install-packages] Failed to get provider:', e);
     }
-    
-    // Get active sandbox provider
-    const provider = global.activeSandboxProvider;
     
     if (!provider) {
       return NextResponse.json({ 
         success: false, 
-        error: 'No active sandbox provider available' 
+        error: 'No active sandbox provider available and failed to create one' 
       }, { status: 400 });
     }
     

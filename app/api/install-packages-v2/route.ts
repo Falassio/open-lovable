@@ -17,13 +17,13 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
     
-    // Get provider from sandbox manager or global state
-    const provider = sandboxManager.getActiveProvider() || global.activeSandboxProvider;
+    // Get or create active provider
+    const provider = await sandboxManager.getOrCreateActiveProvider();
     
     if (!provider) {
       return NextResponse.json({ 
         success: false, 
-        error: 'No active sandbox' 
+        error: 'Failed to get or create an active sandbox' 
       }, { status: 400 });
     }
     

@@ -158,7 +158,7 @@ export default defineConfig({
           "version": "1.0.0",
           "type": "module",
           "scripts": {
-            "dev": "vite --host --port 3000",
+            "dev": `vite --host --port ${appConfig.vercelSandbox.devPort}`,
             "build": "vite build",
             "preview": "vite preview"
           },

@@ -126,6 +126,7 @@ function AISandboxPage() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const chatMessagesRef = useRef<HTMLDivElement>(null);
   const codeDisplayRef = useRef<HTMLDivElement>(null);
+  const screenshotRequestRef = useRef<string | null>(null);
   
   const [codeApplicationState, setCodeApplicationState] = useState<CodeApplicationState>({
     stage: null
@@ -1672,6 +1673,52 @@ Tip: I automatically detect and install npm packages from your code imports (lik
               </div>
             )}
             
+            {/* Environment Status & Controls Overlay (Always Visible) */}
+            <div className="absolute top-4 left-4 z-50 flex items-center gap-2">
+              <div className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider shadow-sm ${sandboxData?.url ? 'bg-green-500/20 text-green-400 border border-green-500/30' : 'bg-red-500/20 text-red-400 border border-red-500/30'}`}>
+                {sandboxData?.url ? 'Sandbox Connected' : 'No Sandbox'}
+              </div>
+              
+              <button
+                onClick={async () => {
+                  if (confirm('Re-initialize sandbox environment? Your current files will be preserved.')) {
+                    try {
+                      await createSandbox(false);
+                      addChatMessage('Environment re-initialized.', 'system');
+                    } catch (err: any) {
+                      addChatMessage(`Failed: ${err.message}`, 'error');
+                    }
+                  }
+                }}
+                className="bg-black/60 hover:bg-black/80 text-white p-1.5 rounded-md border border-white/10 transition-all"
+                title="Force Initialize Environment"
+              >
+                <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+              </button>
+            </div>
+            
+            {/* Recreate Sandbox button */}
+            <button
+              onClick={async () => {
+                if (confirm('This will destroy the current environment and create a fresh one. Your generated code will be preserved in the conversation, but the running preview will be reset. Continue?')) {
+                  try {
+                    await createSandbox(false);
+                    addChatMessage('Environment re-initialized successfully.', 'system');
+                  } catch (err: any) {
+                    addChatMessage(`Failed to re-initialize: ${err.message}`, 'error');
+                  }
+                }
+              }}
+              className="absolute bottom-4 right-14 bg-red-500/90 hover:bg-red-600 text-white p-2 rounded-lg shadow-lg transition-all duration-200 hover:scale-105"
+              title="Destroy and Recreate Sandbox"
+            >
+              <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>
+
             {/* Refresh button */}
             <button
               onClick={() => {
@@ -1682,7 +1729,7 @@ Tip: I automatically detect and install npm packages from your code imports (lik
                 }
               }}
               className="absolute bottom-4 right-4 bg-white/90 hover:bg-white text-gray-700 p-2 rounded-lg shadow-lg transition-all duration-200 hover:scale-105"
-              title="Refresh sandbox"
+              title="Refresh iframe content"
             >
               <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -1706,8 +1753,26 @@ Tip: I automatically detect and install npm packages from your code imports (lik
               <p className="text-sm">Loading preview...</p>
             </div>
           ) : (
-            <div className="text-gray-500 text-center">
-              <p className="text-sm">Start chatting to create your first app</p>
+            <div className="text-gray-500 text-center p-8 bg-white rounded-2xl shadow-xl border border-gray-100 max-w-md">
+              <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-4">
+                <svg className="w-8 h-8 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              </div>
+              <h3 className="text-lg font-semibold text-gray-900 mb-2">No Active Sandbox</h3>
+              <p className="text-sm text-gray-500 mb-6">
+                The preview environment is not ready or has been stopped. 
+                Initializing a new one will allow you to continue building.
+              </p>
+              <button 
+                onClick={() => createSandbox(false)}
+                className="w-full px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl transition-all shadow-lg hover:shadow-blue-500/20 flex items-center justify-center gap-2"
+              >
+                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+                Initialize New Environment
+              </button>
             </div>
           )}
         </div>
@@ -2162,7 +2227,8 @@ Tip: I automatically detect and install npm packages from your code imports (lik
     try {
       const response = await fetch('/api/create-zip', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sandboxId: sandboxData.sandboxId })
       });
       
       const data = await response.json();
@@ -2593,6 +2659,11 @@ Tip: I automatically detect and install npm packages from your code imports (lik
 //   };
 
   const captureUrlScreenshot = async (url: string) => {
+    if (screenshotRequestRef.current === url) {
+      return;
+    }
+
+    screenshotRequestRef.current = url;
     setIsCapturingScreenshot(true);
     setScreenshotError(null);
     try {

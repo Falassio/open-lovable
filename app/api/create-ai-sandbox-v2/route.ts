@@ -4,6 +4,19 @@ import { SandboxFactory } from '@/lib/sandbox/factory';
 import type { SandboxState } from '@/types/sandbox';
 import { sandboxManager } from '@/lib/sandbox/sandbox-manager';
 
+export const maxDuration = 60;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timeoutId = setTimeout(() => reject(new Error(`${label} timed out after ${ms / 1000}s`)), ms);
+
+    promise
+      .then(resolve)
+      .catch(reject)
+      .finally(() => clearTimeout(timeoutId));
+  });
+}
+
 // Store active sandbox globally
 declare global {
   var activeSandboxProvider: any;
@@ -39,10 +52,10 @@ export async function POST() {
 
     // Create new sandbox using factory
     const provider = SandboxFactory.create();
-    const sandboxInfo = await provider.createSandbox();
+    const sandboxInfo = await withTimeout(provider.createSandbox(), 30000, 'Sandbox creation');
     
     console.log('[create-ai-sandbox-v2] Setting up Vite React app...');
-    await provider.setupViteApp();
+    await withTimeout(provider.setupViteApp(), 60000, 'Vite app setup');
     
     // Register with sandbox manager
     sandboxManager.registerSandbox(sandboxInfo.sandboxId, provider);

@@ -838,6 +838,10 @@ export default function HomePage() {
           </section>
         )}
 
+        {/* Footer with Build Version */}
+        <footer className="py-8 text-center text-black-alpha-24 text-[10px] font-mono">
+          Build v{appConfig.version}
+        </footer>
       </div>
 
       <style jsx>{`

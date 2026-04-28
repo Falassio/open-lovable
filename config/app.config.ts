@@ -3,6 +3,7 @@
 
 export const appConfig = {
   // Vercel Sandbox Configuration
+  version: '1.0.8',
   vercelSandbox: {
     // Sandbox timeout in minutes
     timeoutMinutes: 15,
@@ -12,8 +13,8 @@ export const appConfig = {
       return this.timeoutMinutes * 60 * 1000;
     },
 
-    // Development server port (Vercel Sandbox typically uses 3000 for Next.js/React)
-    devPort: 3000,
+    // Development server port for the generated Vite app
+    devPort: 5173,
 
     // Time to wait for dev server to be ready (in milliseconds)
     devServerStartupDelay: 7000,
@@ -51,22 +52,28 @@ export const appConfig = {
   // AI Model Configuration
   ai: {
     // Default AI model
-    defaultModel: 'google/gemini-3-pro-preview',
+    defaultModel: 'google/gemma-4-26b-a4b-it',
     
     // Available models
     availableModels: [
+      'openai/gpt-4o',
+      'openai/gpt-4o-mini',
       'openai/gpt-5',
       'moonshotai/kimi-k2-instruct-0905',
       'anthropic/claude-sonnet-4-20250514',
-      'google/gemini-3-pro-preview'
+      'google/gemini-3-pro-preview',
+      'google/gemma-4-26b-a4b-it'
     ],
     
     // Model display names
     modelDisplayNames: {
+      'openai/gpt-4o': 'GPT-4o',
+      'openai/gpt-4o-mini': 'GPT-4o Mini',
       'openai/gpt-5': 'GPT-5',
       'moonshotai/kimi-k2-instruct-0905': 'Kimi K2 (Groq)',
       'anthropic/claude-sonnet-4-20250514': 'Sonnet 4',
-      'google/gemini-3-pro-preview': 'Gemini 3 Pro (Preview)'
+      'google/gemini-3-pro-preview': 'Gemini 3 Pro (Preview)',
+      'google/gemma-4-26b-a4b-it': 'Gemma 4 26B (Gemini)'
     } as Record<string, string>,
     
     // Model API configuration
@@ -74,6 +81,12 @@ export const appConfig = {
       'moonshotai/kimi-k2-instruct-0905': {
         provider: 'groq',
         model: 'moonshotai/kimi-k2-instruct-0905'
+      },
+      'google/gemma-4-26b-a4b-it': {
+        provider: 'google',
+        // L'identificativo corretto sui server Google per il modello Gemma più grande è gemma-2-27b-it.
+        // gemma-4-31b non esiste nell'API pubblica di Google (Vertex/AI Studio), ed è per quello che ti dava errore 404.
+        model: 'models/gemma-4-26b-a4b-it'
       }
     },
     

@@ -228,7 +228,7 @@ export class E2BProvider extends SandboxProvider {
     };
   }
 
-  async setupViteApp(): Promise<void> {
+  async setupViteApp(skipStarterApp: boolean = false): Promise<void> {
     if (!this.sandbox) {
       throw new Error('No active sandbox');
     }
@@ -369,9 +369,12 @@ app_jsx = """function App() {
 
 export default App"""
 
-with open('/home/user/app/src/App.jsx', 'w') as f:
-    f.write(app_jsx)
-print('✓ src/App.jsx')
+if not skip_starter:
+    with open('/home/user/app/src/App.jsx', 'w') as f:
+        f.write(app_jsx)
+    print('✓ src/App.jsx')
+else:
+    print('Skipping src/App.jsx (re-applying existing code instead)')
 
 # Index.css
 index_css = """@tailwind base;
@@ -390,7 +393,7 @@ print('✓ src/index.css')
 print('\\nAll files created successfully!')
 `;
 
-    await this.sandbox.runCode(setupScript);
+    await this.sandbox.runCode(`skip_starter = ${skipStarterApp ? 'True' : 'False'}\n` + setupScript);
     
     // Install dependencies
     await this.sandbox.runCode(`

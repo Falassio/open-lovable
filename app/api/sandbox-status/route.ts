@@ -20,16 +20,38 @@ export async function GET() {
       try {
         // Check if sandbox is healthy by getting its info
         const providerInfo = provider.getSandboxInfo();
-        sandboxHealthy = !!providerInfo;
-        
         sandboxInfo = {
           sandboxId: providerInfo?.sandboxId || global.sandboxData?.sandboxId,
           url: providerInfo?.url || global.sandboxData?.url,
           filesTracked: global.existingFiles ? Array.from(global.existingFiles) : [],
           lastHealthCheck: new Date().toISOString()
         };
-      } catch (error) {
-        console.error('[sandbox-status] Health check failed:', error);
+
+        // NEW: Actually try to fetch the sandbox URL to detect 410/502
+        if (sandboxInfo.url) {
+          try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 2000);
+            const ping = await fetch(sandboxInfo.url, { 
+              method: 'HEAD', 
+              signal: controller.signal,
+              cache: 'no-store'
+            });
+            clearTimeout(timeoutId);
+            sandboxHealthy = ping.ok || ping.status === 404; // 404 is okay (index.html might not be there yet)
+            if (ping.status === 410 || ping.status === 502) {
+              sandboxHealthy = false;
+              console.warn(`[sandbox-status] Sandbox returned ${ping.status}`);
+            }
+          } catch (e) {
+            sandboxHealthy = false;
+            console.error('[sandbox-status] Network ping failed:', e);
+          }
+        } else {
+          sandboxHealthy = !!providerInfo;
+        }
+      } catch (innerError) {
+        console.error('[sandbox-status] Inner health check failed:', innerError);
         sandboxHealthy = false;
       }
     }
@@ -40,10 +62,10 @@ export async function GET() {
       healthy: sandboxHealthy,
       sandboxData: sandboxInfo,
       message: sandboxHealthy 
-        ? 'Sandbox is active and healthy' 
-        : sandboxExists 
-          ? 'Sandbox exists but is not responding' 
-          : 'No active sandbox'
+      ? 'Sandbox is active and healthy' 
+      : sandboxExists 
+        ? 'Sandbox exists but is not responding' 
+        : 'No active sandbox'
     });
     
   } catch (error) {

@@ -3,48 +3,35 @@ import { parseJavaScriptFile, buildComponentTree } from '@/lib/file-parser';
 import { FileManifest, FileInfo, RouteInfo } from '@/types/file-manifest';
 // SandboxState type used implicitly through global.activeSandbox
 
+import { sandboxManager } from '@/lib/sandbox/sandbox-manager';
+
 declare global {
   var activeSandbox: any;
+  var activeSandboxProvider: any;
 }
 
 export async function GET() {
   try {
-    if (!global.activeSandbox) {
+    // Get or create active provider
+    const provider = await sandboxManager.getOrCreateActiveProvider();
+    if (!provider) {
       return NextResponse.json({
         success: false,
-        error: 'No active sandbox'
+        error: 'Failed to get or create an active sandbox'
       }, { status: 404 });
     }
 
     console.log('[get-sandbox-files] Fetching and analyzing file structure...');
     
     // Get list of all relevant files
-    const findResult = await global.activeSandbox.runCommand({
-      cmd: 'find',
-      args: [
-        '.',
-        '-name', 'node_modules', '-prune', '-o',
-        '-name', '.git', '-prune', '-o',
-        '-name', 'dist', '-prune', '-o',
-        '-name', 'build', '-prune', '-o',
-        '-type', 'f',
-        '(',
-        '-name', '*.jsx',
-        '-o', '-name', '*.js',
-        '-o', '-name', '*.tsx',
-        '-o', '-name', '*.ts',
-        '-o', '-name', '*.css',
-        '-o', '-name', '*.json',
-        ')',
-        '-print'
-      ]
-    });
+    // Get list of all relevant files
+    const findResult = await provider.runCommand('find . -name node_modules -prune -o -name .git -prune -o -name dist -prune -o -name build -prune -o -type f \\( -name "*.jsx" -o -name "*.js" -o -name "*.tsx" -o -name "*.ts" -o -name "*.css" -o -name "*.json" \\) -print');
     
     if (findResult.exitCode !== 0) {
       throw new Error('Failed to list files');
     }
     
-    const fileList = (await findResult.stdout()).split('\n').filter((f: string) => f.trim());
+    const fileList = findResult.stdout.split('\n').filter((f: string) => f.trim());
     console.log('[get-sandbox-files] Found', fileList.length, 'files');
     
     // Read content of each file (limit to reasonable sizes)
@@ -53,23 +40,17 @@ export async function GET() {
     for (const filePath of fileList) {
       try {
         // Check file size first
-        const statResult = await global.activeSandbox.runCommand({
-          cmd: 'stat',
-          args: ['-f', '%z', filePath]
-        });
+        const statResult = await provider.runCommand(`stat -f %z ${filePath}`);
         
-        if (statResult.exitCode === 0) {
-          const fileSize = parseInt(await statResult.stdout());
+        if (statResult.success) {
+          const fileSize = parseInt(statResult.stdout);
           
           // Only read files smaller than 10KB
           if (fileSize < 10000) {
-            const catResult = await global.activeSandbox.runCommand({
-              cmd: 'cat',
-              args: [filePath]
-            });
+            const catResult = await provider.runCommand(`cat ${filePath}`);
             
-            if (catResult.exitCode === 0) {
-              const content = await catResult.stdout();
+            if (catResult.success) {
+              const content = catResult.stdout;
               // Remove leading './' from path
               const relativePath = filePath.replace(/^\.\//, '');
               filesContent[relativePath] = content;
@@ -84,14 +65,11 @@ export async function GET() {
     }
     
     // Get directory structure
-    const treeResult = await global.activeSandbox.runCommand({
-      cmd: 'find',
-      args: ['.', '-type', 'd', '-not', '-path', '*/node_modules*', '-not', '-path', '*/.git*']
-    });
+    const treeResult = await provider.runCommand('find . -type d -not -path "*/node_modules*" -not -path "*/.git*"');
     
     let structure = '';
-    if (treeResult.exitCode === 0) {
-      const dirs = (await treeResult.stdout()).split('\n').filter((d: string) => d.trim());
+    if (treeResult.success) {
+      const dirs = treeResult.stdout.split('\n').filter((d: string) => d.trim());
       structure = dirs.slice(0, 50).join('\n'); // Limit to 50 lines
     }
     

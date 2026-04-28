@@ -1,6 +1,10 @@
 import { Sandbox } from '@vercel/sandbox';
 import { SandboxProvider, SandboxInfo, CommandResult } from '../types';
+import { appConfig } from '@/config/app.config';
 // SandboxProviderConfig available through parent class
+
+const DEV_PORT = appConfig.vercelSandbox.devPort;
+const STARTUP_TIMEOUT_MS = 60000; // Increased to 60s to allow for npm install
 
 export class VercelProvider extends SandboxProvider {
   private existingFiles: Set<string> = new Set();
@@ -24,9 +28,9 @@ export class VercelProvider extends SandboxProvider {
       // Create Vercel sandbox
       
       const sandboxConfig: any = {
-        timeout: 300000, // 5 minutes in ms
-        runtime: 'node22', // Use node22 runtime for Vercel sandboxes
-        ports: [5173] // Vite port
+        timeout: appConfig.vercelSandbox.timeoutMs,
+        runtime: appConfig.vercelSandbox.runtime,
+        ports: [DEV_PORT]
       };
 
       // Add authentication based on environment variables
@@ -44,7 +48,7 @@ export class VercelProvider extends SandboxProvider {
       // Sandbox created successfully
       
       // Get the sandbox URL using the correct Vercel Sandbox API
-      const sandboxUrl = this.sandbox.domain(5173);
+      const sandboxUrl = this.sandbox.domain(DEV_PORT);
 
       this.sandboxInfo = {
         sandboxId,
@@ -58,6 +62,40 @@ export class VercelProvider extends SandboxProvider {
     } catch (error) {
       console.error('[VercelProvider] Error creating sandbox:', error);
       throw error;
+    }
+  }
+
+  async reconnect(sandboxId: string): Promise<boolean> {
+    try {
+      const sandboxConfig: any = { sandboxId };
+      if (process.env.VERCEL_TOKEN && process.env.VERCEL_TEAM_ID && process.env.VERCEL_PROJECT_ID) {
+        sandboxConfig.teamId = process.env.VERCEL_TEAM_ID;
+        sandboxConfig.projectId = process.env.VERCEL_PROJECT_ID;
+        sandboxConfig.token = process.env.VERCEL_TOKEN;
+      } else if (process.env.VERCEL_OIDC_TOKEN) {
+        sandboxConfig.oidcToken = process.env.VERCEL_OIDC_TOKEN;
+      }
+
+      this.sandbox = await Sandbox.get(sandboxConfig);
+      
+      // Check if sandbox is actually running. If not, don't use it.
+      if (this.sandbox.status !== 'running') {
+        console.warn(`[VercelProvider] Sandbox ${sandboxId} found but status is ${this.sandbox.status}. Rejecting reconnection.`);
+        this.sandbox = null;
+        return false;
+      }
+
+      const sandboxUrl = this.sandbox.domain(DEV_PORT);
+      this.sandboxInfo = {
+        sandboxId,
+        url: sandboxUrl,
+        provider: 'vercel',
+        createdAt: new Date()
+      };
+      return true;
+    } catch (e) {
+      console.error(`[VercelProvider] Reconnect failed for ${sandboxId}:`, e);
+      return false;
     }
   }
 
@@ -134,8 +172,6 @@ export class VercelProvider extends SandboxProvider {
     // Based on Vercel SDK docs, writeFiles expects path and Buffer content
     try {
       const buffer = Buffer.from(content, 'utf-8');
-      // Writing file with buffer
-      
       await this.sandbox.writeFiles([{
         path: fullPath,
         content: buffer
@@ -143,13 +179,19 @@ export class VercelProvider extends SandboxProvider {
       
       this.existingFiles.add(path);
     } catch (writeError: any) {
+      // Check for 410 Gone or stopped sandbox
+      const errorText = writeError?.text || writeError?.message || '';
+      if (writeError?.response?.status === 410 || errorText.includes('sandbox_stopped')) {
+        console.error(`[VercelProvider] Sandbox ${this.sandbox?.sandboxId} is DEAD (410).`);
+        this.sandbox = null;
+        throw new Error('SANDBOX_DEAD: The sandbox has stopped and is no longer available.');
+      }
+
       // Log detailed error information
       console.error(`[VercelProvider] writeFiles failed for ${fullPath}:`, {
         error: writeError,
         message: writeError?.message,
-        response: writeError?.response,
-        statusCode: writeError?.response?.status,
-        responseData: writeError?.response?.data
+        statusCode: writeError?.response?.status
       });
       
       // Fallback to command-based approach if writeFiles fails
@@ -322,19 +364,23 @@ export class VercelProvider extends SandboxProvider {
     };
   }
 
-  async setupViteApp(): Promise<void> {
+  async setupViteApp(skipStarterApp: boolean = false): Promise<void> {
     if (!this.sandbox) {
       throw new Error('No active sandbox');
     }
 
-    // Setting up Vite app for sandbox
+    console.log('[VercelProvider] Creating Vite app files...');
     
-    // Create directory structure
     const mkdirResult = await this.sandbox.runCommand({
       cmd: 'mkdir',
       args: ['-p', '/vercel/sandbox/src']
     });
-    // Directory structure created
+
+    if (mkdirResult.exitCode !== 0) {
+      throw new Error('Failed to create sandbox src directory');
+    }
+
+    console.log('[VercelProvider] Sandbox src directory ready');
     
     // Create package.json
     const packageJson = {
@@ -359,6 +405,7 @@ export class VercelProvider extends SandboxProvider {
       }
     };
     
+    console.log('[VercelProvider] Writing package.json');
     await this.writeFile('package.json', JSON.stringify(packageJson, null, 2));
     
     // Create vite.config.js
@@ -369,7 +416,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '0.0.0.0',
-    port: 5173,
+    port: ${DEV_PORT},
     strictPort: true,
     allowedHosts: [
       '.vercel.run',  // Allow all Vercel sandbox domains
@@ -383,6 +430,7 @@ export default defineConfig({
   }
 })`;
     
+    console.log('[VercelProvider] Writing Vite config');
     await this.writeFile('vite.config.js', viteConfig);
     
     // Create tailwind.config.js
@@ -398,6 +446,7 @@ export default {
   plugins: [],
 }`;
     
+    console.log('[VercelProvider] Writing Tailwind config');
     await this.writeFile('tailwind.config.js', tailwindConfig);
     
     // Create postcss.config.js
@@ -408,6 +457,7 @@ export default {
   },
 }`;
     
+    console.log('[VercelProvider] Writing PostCSS config');
     await this.writeFile('postcss.config.js', postcssConfig);
     
     // Create index.html
@@ -424,6 +474,7 @@ export default {
   </body>
 </html>`;
     
+    console.log('[VercelProvider] Writing index.html');
     await this.writeFile('index.html', indexHtml);
     
     // Create src/main.jsx
@@ -438,6 +489,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   </React.StrictMode>,
 )`;
     
+    console.log('[VercelProvider] Writing React entrypoint');
     await this.writeFile('src/main.jsx', mainJsx);
     
     // Create src/App.jsx
@@ -456,7 +508,12 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 
 export default App`;
     
-    await this.writeFile('src/App.jsx', appJsx);
+    if (!skipStarterApp) {
+      console.log('[VercelProvider] Writing starter app');
+      await this.writeFile('src/App.jsx', appJsx);
+    } else {
+      console.log('[VercelProvider] Skipping starter app (re-applying existing code instead)');
+    }
     
     // Create src/index.css
     const indexCss = `@tailwind base;
@@ -468,22 +525,20 @@ body {
   background-color: rgb(17 24 39);
 }`;
     
+    console.log('[VercelProvider] Writing stylesheet');
     await this.writeFile('src/index.css', indexCss);
     
-    // Installing npm dependencies
-    
-    // Install dependencies
+    console.log('[VercelProvider] Installing npm dependencies...');
+
     try {
       const installResult = await this.sandbox.runCommand({
         cmd: 'npm',
-        args: ['install'],
+        args: ['install', '--no-audit', '--no-fund', '--prefer-offline', '--loglevel=error'],
         cwd: '/vercel/sandbox'
       });
-      
-      // npm install completed
-      
+
       if (installResult.exitCode === 0) {
-        // Dependencies installed successfully
+        console.log('[VercelProvider] npm dependencies installed');
       } else {
         console.warn('[VercelProvider] npm install had issues:', installResult.stderr);
       }
@@ -497,11 +552,11 @@ body {
       try {
         const altResult = await this.sandbox.runCommand({
           cmd: 'sh',
-          args: ['-c', 'cd /vercel/sandbox && npm install'],
+          args: ['-c', 'cd /vercel/sandbox && npm install --no-audit --no-fund --prefer-offline --loglevel=error'],
           cwd: '/vercel/sandbox'
         });
         if (altResult.exitCode === 0) {
-          // Alternative npm install succeeded
+          console.log('[VercelProvider] Alternative npm install succeeded');
         } else {
           console.warn('[VercelProvider] Alternative npm install also had issues:', altResult.stderr);
         }
@@ -511,9 +566,8 @@ body {
       }
     }
     
-    // Start Vite dev server
-    // Starting Vite dev server
-    
+    console.log('[VercelProvider] Starting Vite dev server...');
+
     // Kill any existing Vite processes
     await this.sandbox.runCommand({
       cmd: 'sh',
@@ -522,16 +576,10 @@ body {
     });
     
     // Start Vite in background
-    await this.sandbox.runCommand({
-      cmd: 'sh',
-      args: ['-c', 'nohup npm run dev > /tmp/vite.log 2>&1 &'],
-      cwd: '/vercel/sandbox'
-    });
+    await this.startViteProcess();
     
-    // Vite server started in background
-    
-    // Wait for Vite to be ready
-    await new Promise(resolve => setTimeout(resolve, 7000));
+    await this.waitForViteReady();
+    console.log(`[VercelProvider] Vite is listening on port ${DEV_PORT}`);
     
     // Track initial files
     this.existingFiles.add('src/App.jsx');
@@ -558,20 +606,62 @@ body {
       cwd: '/'
     });
     
-    // Wait a moment
     await new Promise(resolve => setTimeout(resolve, 2000));
-    
-    // Start Vite in background
-    await this.sandbox.runCommand({
-      cmd: 'sh',
-      args: ['-c', 'nohup npm run dev > /tmp/vite.log 2>&1 &'],
-      cwd: '/vercel/sandbox'
-    });
+
+    await this.startViteProcess();
     
     // Vite server started in background
     
-    // Wait for Vite to be ready
-    await new Promise(resolve => setTimeout(resolve, 7000));
+    await this.waitForViteReady();
+  }
+
+  private async startViteProcess(): Promise<void> {
+    if (!this.sandbox) {
+      throw new Error('No active sandbox');
+    }
+
+    await this.sandbox.runCommand({
+      cmd: 'sh',
+      args: ['-c', `nohup npm run dev -- --host 0.0.0.0 --port ${DEV_PORT} > /tmp/vite.log 2>&1 & echo $! > /tmp/vite.pid`],
+      cwd: '/vercel/sandbox'
+    });
+  }
+
+  private async waitForViteReady(): Promise<void> {
+    if (!this.sandbox) {
+      throw new Error('No active sandbox');
+    }
+
+    const startedAt = Date.now();
+    let lastLog = '';
+
+    while (Date.now() - startedAt < STARTUP_TIMEOUT_MS) {
+      const result = await this.sandbox.runCommand({
+        cmd: 'sh',
+        args: ['-c', `node -e "fetch('http://127.0.0.1:${DEV_PORT}').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`],
+        cwd: '/vercel/sandbox'
+      });
+
+      if (result.exitCode === 0) {
+        return;
+      }
+
+      const logResult = await this.sandbox.runCommand({
+        cmd: 'sh',
+        args: ['-c', 'test -f /tmp/vite.log && tail -40 /tmp/vite.log || true'],
+        cwd: '/vercel/sandbox'
+      });
+
+      if (typeof logResult.stdout === 'function') {
+        lastLog = await logResult.stdout();
+      } else {
+        lastLog = logResult.stdout || '';
+      }
+
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+
+    throw new Error(`Vite did not start listening on port ${DEV_PORT}. Logs:\n${lastLog}`);
   }
 
   getSandboxUrl(): string | null {

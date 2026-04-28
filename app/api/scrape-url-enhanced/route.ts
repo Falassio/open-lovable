@@ -16,6 +16,21 @@ function sanitizeQuotes(text: string): string {
     .replace(/[\u00A0]/g, ' '); // Non-breaking space
 }
 
+function getFirecrawlErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : 'Failed to scrape content';
+
+  if (message.includes('Engines tried: []')) {
+    return `${message} Your Firecrawl server is reachable, but no scraping engines are configured for this scrape request.`;
+  }
+
+  return message;
+}
+
+function getFirecrawlScrapeUrl() {
+  const baseUrl = (process.env.FIRECRAWL_BASE_URL || 'https://api.firecrawl.dev').replace(/\/+$/, '');
+  return baseUrl.match(/\/v\d+$/) ? `${baseUrl}/scrape` : `${baseUrl}/v1/scrape`;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const { url } = await request.json();
@@ -34,32 +49,25 @@ export async function POST(request: NextRequest) {
       throw new Error('FIRECRAWL_API_KEY environment variable is not set');
     }
     
-    // Make request to Firecrawl API with maxAge for 500% faster scraping
-    const firecrawlResponse = await fetch('https://api.firecrawl.dev/v1/scrape', {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 35000);
+
+    const firecrawlResponse = await fetch(getFirecrawlScrapeUrl(), {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${FIRECRAWL_API_KEY}`,
         'Content-Type': 'application/json'
       },
+      signal: controller.signal,
       body: JSON.stringify({
         url,
-        formats: ['markdown', 'html', 'screenshot'],
+        formats: ['markdown', 'html'],
         waitFor: 3000,
         timeout: 30000,
         blockAds: true,
         maxAge: 3600000, // Use cached data if less than 1 hour old (500% faster!)
-        actions: [
-          {
-            type: 'wait',
-            milliseconds: 2000
-          },
-          {
-            type: 'screenshot',
-            fullPage: false // Just visible viewport for performance
-          }
-        ]
       })
-    });
+    }).finally(() => clearTimeout(timeoutId));
     
     if (!firecrawlResponse.ok) {
       const error = await firecrawlResponse.text();
@@ -121,7 +129,7 @@ ${sanitizedMarkdown}
     console.error('[scrape-url-enhanced] Error:', error);
     return NextResponse.json({
       success: false,
-      error: (error as Error).message
+      error: getFirecrawlErrorMessage(error)
     }, { status: 500 });
   }
 }

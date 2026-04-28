@@ -28,9 +28,9 @@ class SandboxManager {
     try {
       const provider = SandboxFactory.create();
       
-      // For E2B provider, try to reconnect
-      if (provider.constructor.name === 'E2BProvider') {
-        // E2B sandboxes can be reconnected using the sandbox ID
+      // Try to reconnect if the provider supports it
+      if (typeof (provider as any).reconnect === 'function') {
+        // Sandboxes can be reconnected using the sandbox ID
         const reconnected = await (provider as any).reconnect(sandboxId);
         if (reconnected) {
           this.sandboxes.set(sandboxId, {
@@ -44,11 +44,15 @@ class SandboxManager {
         }
       }
       
-      // For Vercel or if reconnection failed, return the new provider
-      // The caller will need to handle creating a new sandbox
+      // If reconnection failed, create a new sandbox
+      console.log(`[SandboxManager] Reconnection failed for ${sandboxId}, creating fresh sandbox...`);
+      const info = await provider.createSandbox();
+      await provider.setupViteApp(true); // Skip starter since we're likely in a recovery flow
+      
+      this.registerSandbox(info.sandboxId, provider);
       return provider;
     } catch (error) {
-      console.error(`[SandboxManager] Error reconnecting to sandbox ${sandboxId}:`, error);
+      console.error(`[SandboxManager] Error in getOrCreateProvider for ${sandboxId}:`, error);
       throw error;
     }
   }
@@ -81,6 +85,31 @@ class SandboxManager {
     }
     
     return null;
+  }
+
+  /**
+   * Get or create a default active sandbox provider
+   * This is used by API routes to ensure a sandbox is always available
+   */
+  async getOrCreateActiveProvider(): Promise<SandboxProvider> {
+    const active = this.getActiveProvider();
+    if (active) return active;
+
+    console.log('[SandboxManager] No active sandbox, creating a new one...');
+    const provider = SandboxFactory.create();
+    const sandboxInfo = await provider.createSandbox();
+    await provider.setupViteApp(false); 
+    
+    this.registerSandbox(sandboxInfo.sandboxId, provider);
+    
+    // Update global for backward compatibility
+    (global as any).activeSandboxProvider = provider;
+    (global as any).sandboxData = {
+      sandboxId: sandboxInfo.sandboxId,
+      url: sandboxInfo.url
+    };
+
+    return provider;
   }
 
   /**

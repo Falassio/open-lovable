@@ -4,6 +4,7 @@ import { parseMorphEdits, applyMorphEditToFile } from '@/lib/morph-fast-apply';
 import type { SandboxState } from '@/types/sandbox';
 import type { ConversationState } from '@/types/conversation';
 import { sandboxManager } from '@/lib/sandbox/sandbox-manager';
+import { SandboxFactory } from '@/lib/sandbox/factory';
 
 declare global {
   var conversationState: ConversationState | null;
@@ -264,6 +265,7 @@ function parseAIResponse(response: string): ParsedResponse {
 export async function POST(request: NextRequest) {
   try {
     const { response, isEdit = false, packages = [], sandboxId } = await request.json();
+    const baseUrl = request.nextUrl.origin;
 
     if (!response) {
       return NextResponse.json({
@@ -313,78 +315,55 @@ export async function POST(request: NextRequest) {
     // If we have a sandboxId but no provider, try to get or create one
     if (!provider && sandboxId) {
       console.log(`[apply-ai-code-stream] No provider found for sandbox ${sandboxId}, attempting to get or create...`);
-
       try {
         provider = await sandboxManager.getOrCreateProvider(sandboxId);
-
-        // If we got a new provider (not reconnected), we need to create a new sandbox
-        if (!provider.getSandboxInfo()) {
-          console.log(`[apply-ai-code-stream] Creating new sandbox since reconnection failed for ${sandboxId}`);
-          await provider.createSandbox();
-          await provider.setupViteApp();
-          sandboxManager.registerSandbox(sandboxId, provider);
-        }
-
-        // Update legacy global state
         global.activeSandboxProvider = provider;
         console.log(`[apply-ai-code-stream] Successfully got provider for sandbox ${sandboxId}`);
       } catch (providerError) {
         console.error(`[apply-ai-code-stream] Failed to get or create provider for sandbox ${sandboxId}:`, providerError);
-        return NextResponse.json({
-          success: false,
-          error: `Failed to create sandbox provider for ${sandboxId}. The sandbox may have expired.`,
-          results: {
-            filesCreated: [],
-            packagesInstalled: [],
-            commandsExecuted: [],
-            errors: [`Sandbox provider creation failed: ${(providerError as Error).message}`]
-          },
-          explanation: parsed.explanation,
-          structure: parsed.structure,
-          parsedFiles: parsed.files,
-          message: `Parsed ${parsed.files.length} files but couldn't apply them - sandbox reconnection failed.`
-        }, { status: 500 });
+        // ... error response handled below if provider is still null
       }
     }
-
-    // If we still don't have a provider, create a new one
+    // If still no provider, we MUST create a new one automatically
     if (!provider) {
-      console.log(`[apply-ai-code-stream] No active provider found, creating new sandbox...`);
+      console.log('[apply-ai-code-stream] No active sandbox provider, creating a new one automatically...');
       try {
-        const { SandboxFactory } = await import('@/lib/sandbox/factory');
+        await sendProgress({ type: 'status', message: '🚀 No active sandbox found. Initializing new environment...' });
         provider = SandboxFactory.create();
         const sandboxInfo = await provider.createSandbox();
-        await provider.setupViteApp();
-
-        // Register with sandbox manager
+        await provider.setupViteApp(true); // Skip default App.jsx since we're about to apply code
+        
         sandboxManager.registerSandbox(sandboxInfo.sandboxId, provider);
-
-        // Store in legacy global state
         global.activeSandboxProvider = provider;
-        global.sandboxData = {
+        
+        // Update global sandboxData for frontend
+        (global as any).sandboxData = {
           sandboxId: sandboxInfo.sandboxId,
           url: sandboxInfo.url
         };
-
-        console.log(`[apply-ai-code-stream] Created new sandbox successfully`);
+        
+        await sendProgress({ 
+          type: 'sandbox-updated', 
+          sandboxId: sandboxInfo.sandboxId, 
+          url: sandboxInfo.url 
+        });
+        
+        console.log(`[apply-ai-code-stream] Successfully created new sandbox ${sandboxInfo.sandboxId}`);
       } catch (createError) {
-        console.error(`[apply-ai-code-stream] Failed to create new sandbox:`, createError);
+        console.error('[apply-ai-code-stream] Failed to auto-create sandbox:', createError);
         return NextResponse.json({
           success: false,
-          error: `Failed to create new sandbox: ${createError instanceof Error ? createError.message : 'Unknown error'}`,
+          error: `No active sandbox found and failed to create a new one: ${(createError as Error).message}`,
           results: {
             filesCreated: [],
             packagesInstalled: [],
             commandsExecuted: [],
-            errors: [`Sandbox creation failed: ${createError instanceof Error ? createError.message : 'Unknown error'}`]
-          },
-          explanation: parsed.explanation,
-          structure: parsed.structure,
-          parsedFiles: parsed.files,
-          message: `Parsed ${parsed.files.length} files but couldn't apply them - sandbox creation failed.`
+            errors: [`Auto-creation failed: ${(createError as Error).message}`]
+          }
         }, { status: 500 });
       }
     }
+
 
     // Create a response stream for real-time updates
     const encoder = new TextEncoder();
@@ -425,38 +404,23 @@ export async function POST(request: NextRequest) {
         }
         
         // Step 1: Install packages
-        const packagesArray = Array.isArray(packages) ? packages : [];
-        const parsedPackages = Array.isArray(parsed.packages) ? parsed.packages : [];
 
-        // Combine and deduplicate packages
-        const allPackages = [...packagesArray.filter(pkg => pkg && typeof pkg === 'string'), ...parsedPackages];
 
-        // Use Set to remove duplicates, then filter out pre-installed packages
-        const uniquePackages = [...new Set(allPackages)]
-          .filter(pkg => pkg && typeof pkg === 'string' && pkg.trim() !== '') // Remove empty strings
-          .filter(pkg => pkg !== 'react' && pkg !== 'react-dom'); // Filter pre-installed
-
-        // Log if we found duplicates
-        if (allPackages.length !== uniquePackages.length) {
-          console.log(`[apply-ai-code-stream] Removed ${allPackages.length - uniquePackages.length} duplicate packages`);
-          console.log(`[apply-ai-code-stream] Original packages:`, allPackages);
-          console.log(`[apply-ai-code-stream] Deduplicated packages:`, uniquePackages);
-        }
+        const packagesArray = Array.isArray(packages) ? packages.filter(p => typeof p === 'string') : [];
+        const parsedPackages = Array.isArray(parsed.packages) ? parsed.packages.filter(p => typeof p === 'string') : [];
+        const uniquePackages = [...new Set([...packagesArray, ...parsedPackages])]
+          .map(pkg => pkg.trim())
+          .filter(pkg => pkg !== '' && pkg !== 'react' && pkg !== 'react-dom');
 
         if (uniquePackages.length > 0) {
           await sendProgress({
-            type: 'step',
-            step: 1,
+            type: 'status',
             message: `Installing ${uniquePackages.length} packages...`,
             packages: uniquePackages
           });
 
-          // Use streaming package installation
           try {
-            // Construct the API URL properly for both dev and production
-            const protocol = process.env.NODE_ENV === 'production' ? 'https' : 'http';
-            const host = req.headers.get('host') || 'localhost:3000';
-            const apiUrl = `${protocol}://${host}/api/install-packages`;
+            const apiUrl = `${baseUrl}/api/install-packages`;
 
             const installResponse = await fetch(apiUrl, {
               method: 'POST',
@@ -470,311 +434,149 @@ export async function POST(request: NextRequest) {
             if (installResponse.ok && installResponse.body) {
               const reader = installResponse.body.getReader();
               const decoder = new TextDecoder();
-
               while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
-
                 const chunk = decoder.decode(value);
                 if (!chunk) continue;
                 const lines = chunk.split('\n');
-
                 for (const line of lines) {
                   if (line.startsWith('data: ')) {
                     try {
                       const data = JSON.parse(line.slice(6));
-
-                      // Forward package installation progress
-                      await sendProgress({
-                        type: 'package-progress',
-                        ...data
-                      });
-
-                      // Track results
+                      await sendProgress({ type: 'package-progress', ...data });
                       if (data.type === 'success' && data.installedPackages) {
                         results.packagesInstalled = data.installedPackages;
                       }
-                    } catch (parseError) {
-                      console.debug('Error parsing terminal output:', parseError);
-                    }
+                    } catch (e) { /* parse error ignored */ }
                   }
                 }
               }
             }
           } catch (error) {
-            console.error('[apply-ai-code-stream] Error installing packages:', error);
-            await sendProgress({
-              type: 'warning',
-              message: `Package installation skipped (${(error as Error).message}). Continuing with file creation...`
-            });
-            results.errors.push(`Package installation failed: ${(error as Error).message}`);
+            console.error('[apply-ai-code-stream] Step 1 failed:', error);
+            await sendProgress({ type: 'warning', message: 'Package installation failed, continuing...' });
           }
-        } else {
-          await sendProgress({
-            type: 'step',
-            step: 1,
-            message: 'No additional packages to install, skipping...'
-          });
         }
 
-        // Step 2: Create/update files
-        const filesArray = Array.isArray(parsed.files) ? parsed.files : [];
-        await sendProgress({
-          type: 'step',
-          step: 2,
-          message: `Creating ${filesArray.length} files...`
-        });
-
-        // Filter out config files that shouldn't be created
+        // Step 2: Create files with recovery
         const configFiles = ['tailwind.config.js', 'vite.config.js', 'package.json', 'package-lock.json', 'tsconfig.json', 'postcss.config.js'];
-        let filteredFiles = filesArray.filter(file => {
-          if (!file || typeof file !== 'object') return false;
-          const fileName = (file.path || '').split('/').pop() || '';
-          return !configFiles.includes(fileName);
-        });
-
-        // If Morph is enabled and we have edits, apply them before file writes
-        const morphUpdatedPaths = new Set<string>();
-        if (morphEnabled && morphEdits.length > 0) {
-          const morphSandbox = (global as any).activeSandbox || providerInstance;
-          if (!morphSandbox) {
-            console.warn('[apply-ai-code-stream] No sandbox available to apply Morph edits');
-            await sendProgress({ type: 'warning', message: 'No sandbox available to apply Morph edits' });
-          } else {
-            await sendProgress({ type: 'info', message: `Applying ${morphEdits.length} fast edits via Morph...` });
-            for (const [idx, edit] of morphEdits.entries()) {
-              try {
-                await sendProgress({ type: 'file-progress', current: idx + 1, total: morphEdits.length, fileName: edit.targetFile, action: 'morph-applying' });
-                const result = await applyMorphEditToFile({
-                  sandbox: morphSandbox,
-                  targetPath: edit.targetFile,
-                  instructions: edit.instructions,
-                  updateSnippet: edit.update
-                });
-                if (result.success && result.normalizedPath) {
-                  console.log('[apply-ai-code-stream] Morph updated', result.normalizedPath);
-                  morphUpdatedPaths.add(result.normalizedPath);
-                  if (results.filesUpdated) results.filesUpdated.push(result.normalizedPath);
-                  await sendProgress({ type: 'file-complete', fileName: result.normalizedPath, action: 'morph-updated' });
-                } else {
-                  const msg = result.error || 'Unknown Morph error';
-                  console.error('[apply-ai-code-stream] Morph apply failed for', edit.targetFile, msg);
-                  if (results.errors) results.errors.push(`Morph apply failed for ${edit.targetFile}: ${msg}`);
-                  await sendProgress({ type: 'file-error', fileName: edit.targetFile, error: msg });
-                }
-              } catch (err) {
-                const msg = (err as Error).message;
-                console.error('[apply-ai-code-stream] Morph apply exception for', edit.targetFile, msg);
-                if (results.errors) results.errors.push(`Morph apply exception for ${edit.targetFile}: ${msg}`);
-                await sendProgress({ type: 'file-error', fileName: edit.targetFile, error: msg });
-              }
-            }
-          }
-        }
-
-        // Avoid overwriting Morph-updated files in the file write loop
-        if (morphUpdatedPaths.size > 0) {
-          filteredFiles = filteredFiles.filter(file => {
-            if (!file?.path) return true;
-            let normalizedPath = file.path.startsWith('/') ? file.path.slice(1) : file.path;
-            const fileName = normalizedPath.split('/').pop() || '';
-            if (!normalizedPath.startsWith('src/') &&
-                !normalizedPath.startsWith('public/') &&
-                normalizedPath !== 'index.html' &&
-                !configFiles.includes(fileName)) {
-              normalizedPath = 'src/' + normalizedPath;
-            }
-            return !morphUpdatedPaths.has(normalizedPath);
-          });
-        }
+        const filesArray = Array.isArray(parsed.files) ? parsed.files : [];
         
-        for (const [index, file] of filteredFiles.entries()) {
+        await sendProgress({ type: 'step', step: 2, message: `Applying ${filesArray.length} files...` });
+
+        for (let i = 0; i < filesArray.length; i++) {
+          const file = filesArray[i];
+          if (!file?.path) continue;
+
+          let normalizedPath = file.path.startsWith('/') ? file.path.slice(1) : file.path;
+          const fileName = normalizedPath.split('/').pop() || '';
+          if (!normalizedPath.startsWith('src/') && !normalizedPath.startsWith('public/') && normalizedPath !== 'index.html' && !configFiles.includes(fileName)) {
+            normalizedPath = 'src/' + normalizedPath;
+          }
+
           try {
-            // Send progress for each file
-            await sendProgress({
-              type: 'file-progress',
-              current: index + 1,
-              total: filteredFiles.length,
-              fileName: file.path,
-              action: 'creating'
-            });
-
-            // Normalize the file path
-            let normalizedPath = file.path;
-            if (normalizedPath.startsWith('/')) {
-              normalizedPath = normalizedPath.substring(1);
-            }
-            if (!normalizedPath.startsWith('src/') &&
-              !normalizedPath.startsWith('public/') &&
-              normalizedPath !== 'index.html' &&
-              !configFiles.includes(normalizedPath.split('/').pop() || '')) {
-              normalizedPath = 'src/' + normalizedPath;
-            }
-
-            const isUpdate = global.existingFiles.has(normalizedPath);
-
-            // Remove any CSS imports from JSX/JS files (we're using Tailwind)
+            await sendProgress({ type: 'file-progress', current: i + 1, total: filesArray.length, fileName: file.path, action: 'applying' });
+            
+            const isUpdate = (global as any).existingFiles?.has(normalizedPath);
             let fileContent = file.content;
-            if (file.path.endsWith('.jsx') || file.path.endsWith('.js') || file.path.endsWith('.tsx') || file.path.endsWith('.ts')) {
+            if (/\.(jsx|js|tsx|ts)$/.test(normalizedPath)) {
               fileContent = fileContent.replace(/import\s+['"]\.\/[^'"]+\.css['"];?\s*\n?/g, '');
             }
 
-            // Fix common Tailwind CSS errors in CSS files
-            if (file.path.endsWith('.css')) {
-              // Replace shadow-3xl with shadow-2xl (shadow-3xl doesn't exist)
-              fileContent = fileContent.replace(/shadow-3xl/g, 'shadow-2xl');
-              // Replace any other non-existent shadow utilities
-              fileContent = fileContent.replace(/shadow-4xl/g, 'shadow-2xl');
-              fileContent = fileContent.replace(/shadow-5xl/g, 'shadow-2xl');
+            try {
+              await providerInstance.writeFile(normalizedPath, fileContent);
+            } catch (writeErr: any) {
+              if (writeErr.message.includes('SANDBOX_DEAD') || writeErr.message.includes('stopped')) {
+                await sendProgress({ type: 'status', message: '🔄 Sandbox stopped. Re-initializing environment...' });
+                
+                const sandboxInfo = await providerInstance.createSandbox();
+                await providerInstance.setupViteApp(true); // Skip default App.jsx
+                
+                // Update global tracking
+                if ((global as any).sandboxData) {
+                  (global as any).sandboxData = {
+                    sandboxId: sandboxInfo.sandboxId,
+                    url: sandboxInfo.url
+                  };
+                }
+                
+                // Notify frontend to update preview URL
+                await sendProgress({ 
+                  type: 'sandbox-updated', 
+                  sandboxId: sandboxInfo.sandboxId, 
+                  url: sandboxInfo.url 
+                });
+                
+                // CRITICAL: Re-apply ALL previously successful files from cache
+                if (global.sandboxState?.fileCache?.files) {
+                  const cachedFiles = Object.entries(global.sandboxState.fileCache.files);
+                  await sendProgress({ type: 'status', message: `Restoring ${cachedFiles.length} files to new sandbox...` });
+                  
+                  for (const [path, data] of cachedFiles) {
+                    await providerInstance.writeFile(path, data.content);
+                  }
+                }
+                
+                // Re-apply current file
+                await providerInstance.writeFile(normalizedPath, fileContent);
+              } else { throw writeErr; }
             }
 
-            // Create directory if needed
-            const dirPath = normalizedPath.includes('/') ? normalizedPath.substring(0, normalizedPath.lastIndexOf('/')) : '';
-            if (dirPath) {
-              await providerInstance.runCommand(`mkdir -p ${dirPath}`);
+            if (isUpdate) results.filesUpdated.push(normalizedPath);
+            else {
+              results.filesCreated.push(normalizedPath);
+              if ((global as any).existingFiles) (global as any).existingFiles.add(normalizedPath);
             }
-
-            // Write the file using provider
-            await providerInstance.writeFile(normalizedPath, fileContent);
-
-            // Update file cache
-            if (global.sandboxState?.fileCache) {
-              global.sandboxState.fileCache.files[normalizedPath] = {
-                content: fileContent,
-                lastModified: Date.now()
-              };
-            }
-
-            if (isUpdate) {
-              if (results.filesUpdated) results.filesUpdated.push(normalizedPath);
-            } else {
-              if (results.filesCreated) results.filesCreated.push(normalizedPath);
-              if (global.existingFiles) global.existingFiles.add(normalizedPath);
-            }
-
-            await sendProgress({
-              type: 'file-complete',
-              fileName: normalizedPath,
-              action: isUpdate ? 'updated' : 'created'
-            });
+            await sendProgress({ type: 'file-complete', fileName: normalizedPath, action: isUpdate ? 'updated' : 'created' });
           } catch (error) {
-            if (results.errors) {
-              results.errors.push(`Failed to create ${file.path}: ${(error as Error).message}`);
-            }
-            await sendProgress({
-              type: 'file-error',
-              fileName: file.path,
-              error: (error as Error).message
-            });
+            console.error(`[apply-ai-code-stream] File error ${file.path}:`, error);
+            results.errors.push(`Failed ${file.path}: ${(error as Error).message}`);
+            await sendProgress({ type: 'file-error', fileName: file.path, error: (error as Error).message });
           }
         }
 
-        // Step 3: Execute commands
+        // Step 3: Commands
         const commandsArray = Array.isArray(parsed.commands) ? parsed.commands : [];
         if (commandsArray.length > 0) {
-          await sendProgress({
-            type: 'step',
-            step: 3,
-            message: `Executing ${commandsArray.length} commands...`
-          });
-
-          for (const [index, cmd] of commandsArray.entries()) {
+          await sendProgress({ type: 'step', step: 3, message: `Executing ${commandsArray.length} commands...` });
+          for (let i = 0; i < commandsArray.length; i++) {
+            const cmd = commandsArray[i];
             try {
-              await sendProgress({
-                type: 'command-progress',
-                current: index + 1,
-                total: parsed.commands.length,
-                command: cmd,
-                action: 'executing'
-              });
-
-              // Use provider runCommand
+              await sendProgress({ type: 'command-progress', current: i + 1, total: commandsArray.length, command: cmd, action: 'executing' });
               const result = await providerInstance.runCommand(cmd);
-
-              // Get command output from provider result
-              const stdout = result.stdout;
-              const stderr = result.stderr;
-
-              if (stdout) {
-                await sendProgress({
-                  type: 'command-output',
-                  command: cmd,
-                  output: stdout,
-                  stream: 'stdout'
-                });
-              }
-
-              if (stderr) {
-                await sendProgress({
-                  type: 'command-output',
-                  command: cmd,
-                  output: stderr,
-                  stream: 'stderr'
-                });
-              }
-
-              if (results.commandsExecuted) {
-                results.commandsExecuted.push(cmd);
-              }
-
-              await sendProgress({
-                type: 'command-complete',
-                command: cmd,
-                exitCode: result.exitCode,
-                success: result.exitCode === 0
-              });
+              if (result.stdout) await sendProgress({ type: 'command-output', command: cmd, output: result.stdout, stream: 'stdout' });
+              if (result.stderr) await sendProgress({ type: 'command-output', command: cmd, output: result.stderr, stream: 'stderr' });
+              results.commandsExecuted.push(cmd);
+              await sendProgress({ type: 'command-complete', command: cmd, exitCode: result.exitCode, success: result.exitCode === 0 });
             } catch (error) {
-              if (results.errors) {
-                results.errors.push(`Failed to execute ${cmd}: ${(error as Error).message}`);
-              }
-              await sendProgress({
-                type: 'command-error',
-                command: cmd,
-                error: (error as Error).message
-              });
+              results.errors.push(`Cmd failed ${cmd}: ${(error as Error).message}`);
+              await sendProgress({ type: 'command-error', command: cmd, error: (error as Error).message });
             }
           }
         }
 
-        // Send final results
-        await sendProgress({
-          type: 'complete',
-          results,
-          explanation: parsed.explanation,
-          structure: parsed.structure,
-          message: `Successfully applied ${results.filesCreated.length} files`
-        });
+        await sendProgress({ type: 'complete', results, explanation: parsed.explanation, message: 'Code applied successfully' });
 
-        // Track applied files in conversation state
+        // Update state
         if (global.conversationState && results.filesCreated.length > 0) {
-          const messages = global.conversationState.context.messages;
-          if (messages.length > 0) {
-            const lastMessage = messages[messages.length - 1];
-            if (lastMessage.role === 'user') {
-              lastMessage.metadata = {
-                ...lastMessage.metadata,
-                editedFiles: results.filesCreated
-              };
-            }
+          const msgs = global.conversationState.context.messages;
+          if (msgs.length > 0) {
+            const lastMsg = msgs[msgs.length - 1];
+            if (lastMsg.role === 'user') lastMsg.metadata = { ...lastMsg.metadata, editedFiles: results.filesCreated };
           }
-
-          // Track applied code in project evolution
           if (global.conversationState.context.projectEvolution) {
             global.conversationState.context.projectEvolution.majorChanges.push({
               timestamp: Date.now(),
               description: parsed.explanation || 'Code applied',
-              filesAffected: results.filesCreated || []
+              filesAffected: results.filesCreated
             });
           }
-
           global.conversationState.lastUpdated = Date.now();
         }
 
       } catch (error) {
-        await sendProgress({
-          type: 'error',
-          error: (error as Error).message
-        });
+        await sendProgress({ type: 'error', error: (error as Error).message });
       } finally {
         await writer.close();
       }

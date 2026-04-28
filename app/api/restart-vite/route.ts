@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { sandboxManager } from '@/lib/sandbox/sandbox-manager';
 
 declare global {
   var activeSandbox: any;
@@ -11,13 +11,13 @@ const RESTART_COOLDOWN_MS = 5000; // 5 second cooldown between restarts
 
 export async function POST() {
   try {
-    // Check both v1 and v2 global references
-    const provider = global.activeSandbox || global.activeSandboxProvider;
+    // Get or create active provider
+    const provider = await sandboxManager.getOrCreateActiveProvider();
     
     if (!provider) {
       return NextResponse.json({ 
         success: false, 
-        error: 'No active sandbox' 
+        error: 'Failed to get or create an active sandbox' 
       }, { status: 400 });
     }
     

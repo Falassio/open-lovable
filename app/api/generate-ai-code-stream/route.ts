@@ -10,39 +10,107 @@ import { executeSearchPlan, formatSearchResultsForAI, selectTargetFile } from '@
 import { FileManifest } from '@/types/file-manifest';
 import type { ConversationState, ConversationMessage, ConversationEdit } from '@/types/conversation';
 import { appConfig } from '@/config/app.config';
+import { getProviderForModel } from '@/lib/ai/provider-manager';
+import { performAgenticResearch } from '@/lib/ai/research-agent';
 
 // Force dynamic route to enable streaming
 export const dynamic = 'force-dynamic';
 
-// Check if we're using Vercel AI Gateway
-const isUsingAIGateway = !!process.env.AI_GATEWAY_API_KEY;
-const aiGatewayBaseURL = 'https://ai-gateway.vercel.sh/v1';
+const hasAIGatewayKey = !!process.env.AI_GATEWAY_API_KEY;
+const forceAIGateway = process.env.AI_GATEWAY_FORCE === 'true';
+
+function hasDirectProviderKey(model: string) {
+  if (model.startsWith('google/')) return !!process.env.GEMINI_API_KEY;
+  if (model.startsWith('anthropic/')) return !!process.env.ANTHROPIC_API_KEY;
+  if (model === 'moonshotai/kimi-k2-instruct-0905' || model.includes('gpt-oss')) return !!process.env.GROQ_API_KEY;
+  if (model.startsWith('openai/')) return !!process.env.OPENAI_API_KEY;
+  return !!process.env.GROQ_API_KEY;
+}
+
+function shouldUseAIGatewayForModel(model: string) {
+  return hasAIGatewayKey && (forceAIGateway || !hasDirectProviderKey(model));
+}
+
+function isQuotaError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('quota') || message.includes('RESOURCE_EXHAUSTED') || message.includes('429');
+}
+
+function isModelNotFoundError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('model_not_found') || message.includes('does not exist or you do not have access');
+}
 
 console.log('[generate-ai-code-stream] AI Gateway config:', {
-  isUsingAIGateway,
+  hasAIGatewayKey,
+  forceAIGateway,
   hasGroqKey: !!process.env.GROQ_API_KEY,
-  hasAIGatewayKey: !!process.env.AI_GATEWAY_API_KEY
+  hasGeminiKey: !!process.env.GEMINI_API_KEY,
+  hasOpenAIKey: !!process.env.OPENAI_API_KEY,
+  hasAnthropicKey: !!process.env.ANTHROPIC_API_KEY
 });
 
 const groq = createGroq({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.GROQ_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : undefined,
+  apiKey: process.env.GROQ_API_KEY,
 });
 
 const anthropic = createAnthropic({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.ANTHROPIC_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/v1'),
+  apiKey: process.env.ANTHROPIC_API_KEY,
+  baseURL: process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/v1',
 });
 
 const googleGenerativeAI = createGoogleGenerativeAI({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.GEMINI_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : undefined,
+  apiKey: process.env.GEMINI_API_KEY,
 });
 
 const openai = createOpenAI({
-  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.OPENAI_API_KEY,
-  baseURL: isUsingAIGateway ? aiGatewayBaseURL : process.env.OPENAI_BASE_URL,
+  apiKey: process.env.OPENAI_API_KEY,
+  baseURL: process.env.OPENAI_BASE_URL,
 });
+
+function getFallbackModel(excludeModel: string, useAIGateway: boolean) {
+  if (!useAIGateway && process.env.OPENAI_API_KEY && excludeModel !== 'openai/gpt-4o') {
+    return {
+      model: openai('gpt-4o'),
+      label: 'GPT-4o',
+      actualModel: 'gpt-4o'
+    };
+  }
+
+  if (!useAIGateway && process.env.OPENAI_API_KEY && excludeModel !== 'openai/gpt-4o-mini') {
+    return {
+      model: openai('gpt-4o-mini'),
+      label: 'GPT-4o Mini',
+      actualModel: 'gpt-4o-mini'
+    };
+  }
+
+  if (!useAIGateway && process.env.GROQ_API_KEY && excludeModel !== 'moonshotai/kimi-k2-instruct-0905') {
+    return {
+      model: groq('llama-3.3-70b-versatile'),
+      label: 'Llama 3.3 70B (Groq)',
+      actualModel: 'llama-3.3-70b-versatile'
+    };
+  }
+
+  if (!useAIGateway && process.env.ANTHROPIC_API_KEY && excludeModel !== 'anthropic/claude-sonnet-4-20250514') {
+    return {
+      model: anthropic('claude-sonnet-4-20250514'),
+      label: 'Claude Sonnet 4',
+      actualModel: 'claude-sonnet-4-20250514'
+    };
+  }
+
+  if (hasAIGatewayKey && excludeModel !== 'openai/gpt-4o') {
+    return {
+      model: 'openai/gpt-4o',
+      label: 'GPT-4o via AI Gateway',
+      actualModel: 'openai/gpt-4o'
+    };
+  }
+
+  return null;
+}
 
 // Helper function to analyze user preferences from conversation history
 function analyzeUserPreferences(messages: ConversationMessage[]): {
@@ -90,7 +158,23 @@ declare global {
 
 export async function POST(request: NextRequest) {
   try {
-    const { prompt, model = 'openai/gpt-oss-20b', context, isEdit = false } = await request.json();
+    const body = await request.json();
+    const { prompt, context, isEdit = false } = body;
+    const baseUrl = request.nextUrl.origin;
+    let model = body.model || appConfig.ai.defaultModel;
+
+    const isConfiguredModel = !!appConfig.ai.modelApiConfig?.[model as keyof typeof appConfig.ai.modelApiConfig];
+
+    // Only reroute if it's NOT a custom configured model
+    if (!isConfiguredModel) {
+      if ((model.startsWith('google/') || model === 'moonshotai/kimi-k2-instruct-0905') && process.env.OPENAI_API_KEY) {
+        console.warn(`[generate-ai-code-stream] Rerouting unavailable/quota-limited model ${model} to GPT-4o.`);
+        model = 'openai/gpt-4o';
+      } else if (model.startsWith('google/') && process.env.GROQ_API_KEY && process.env.ALLOW_GEMINI_GENERATION !== 'true') {
+        console.warn(`[generate-ai-code-stream] Gemini generation is disabled by default because the configured project has no quota. Rerouting ${model} to Llama 3.3 70B (Groq). Set ALLOW_GEMINI_GENERATION=true to force Gemini.`);
+        model = 'llama-3.3-70b-versatile';
+      }
+    }
     
     console.log('[generate-ai-code-stream] Received request:');
     console.log('[generate-ai-code-stream] - prompt:', prompt);
@@ -199,7 +283,7 @@ export async function POST(request: NextRequest) {
             
             // STEP 1: Get search plan from AI
             try {
-              const intentResponse = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/analyze-edit-intent`, {
+              const intentResponse = await fetch(`${baseUrl}/api/analyze-edit-intent`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ prompt, manifest, model })
@@ -330,7 +414,7 @@ User request: "${prompt}"`;
               
               try {
                 // Fetch files directly from sandbox
-                const filesResponse = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/get-sandbox-files`, {
+                const filesResponse = await fetch(`${baseUrl}/api/get-sandbox-files`, {
                   method: 'GET',
                   headers: { 'Content-Type': 'application/json' }
                 });
@@ -344,7 +428,7 @@ User request: "${prompt}"`;
                     
                     // Now try to analyze edit intent with the fetched manifest
                     try {
-                      const intentResponse = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/analyze-edit-intent`, {
+                      const intentResponse = await fetch(`${baseUrl}/api/analyze-edit-intent`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ prompt, manifest, model })
@@ -1207,44 +1291,42 @@ MORPH FAST APPLY MODE (EDIT-ONLY):
         
         await sendProgress({ type: 'status', message: 'Planning application structure...' });
         
+        // Agentic Research Phase - Use 21st.dev and Context7 to get better context
+        try {
+          await sendProgress({ type: 'status', message: '🔎 Performing agentic research (21st.dev & Context7)...' });
+          const researchResults = await performAgenticResearch(prompt);
+          if (researchResults.length > 0) {
+            contextParts.push('\n### EXTERNAL RESEARCH RESULTS (Use these for inspiration and correct API usage):');
+            researchResults.forEach(res => {
+              contextParts.push(res.content);
+            });
+            // Rebuild fullPrompt with new context
+            fullPrompt = `CONTEXT:\n${contextParts.join('\n')}\n\nUSER REQUEST:\n${prompt}`;
+            await sendProgress({ type: 'status', message: `✅ Research complete: Added ${researchResults.length} external sources.` });
+          } else {
+            await sendProgress({ type: 'status', message: 'Research complete (no external matches found).' });
+          }
+        } catch (researchError) {
+          console.error('[generate-ai-code-stream] Research phase failed:', researchError);
+          // Continue anyway, don't break the main flow
+        }
+        
         console.log('\n[generate-ai-code-stream] Starting streaming response...\n');
         
         // Track packages that need to be installed
         const packagesToInstall: string[] = [];
         
-        // Determine which provider to use based on model
-        const isAnthropic = model.startsWith('anthropic/');
-        const isGoogle = model.startsWith('google/');
-        const isOpenAI = model.startsWith('openai/');
-        const isKimiGroq = model === 'moonshotai/kimi-k2-instruct-0905';
-        const modelProvider = isAnthropic ? anthropic : 
-                              (isOpenAI ? openai : 
-                              (isGoogle ? googleGenerativeAI : 
-                              (isKimiGroq ? groq : groq)));
-        
-        // Fix model name transformation for different providers
-        let actualModel: string;
-        if (isAnthropic) {
-          actualModel = model.replace('anthropic/', '');
-        } else if (isOpenAI) {
-          actualModel = model.replace('openai/', '');
-        } else if (isKimiGroq) {
-          // Kimi on Groq - use full model string
-          actualModel = 'moonshotai/kimi-k2-instruct-0905';
-        } else if (isGoogle) {
-          // Google uses specific model names - convert our naming to theirs  
-          actualModel = model.replace('google/', '');
-        } else {
-          actualModel = model;
-        }
+        let { client: modelProviderClient, actualModel: finalModelId } = getProviderForModel(model);
+        const useAIGateway = shouldUseAIGatewayForModel(model);
+        const aiModel = useAIGateway ? (model as any) : modelProviderClient(finalModelId);
 
-        console.log(`[generate-ai-code-stream] Using provider: ${isAnthropic ? 'Anthropic' : isGoogle ? 'Google' : isOpenAI ? 'OpenAI' : 'Groq'}, model: ${actualModel}`);
-        console.log(`[generate-ai-code-stream] AI Gateway enabled: ${isUsingAIGateway}`);
+        console.log(`[generate-ai-code-stream] Using provider: ${useAIGateway ? 'AI Gateway' : 'Direct'}, model: ${useAIGateway ? model : finalModelId}`);
+        console.log(`[generate-ai-code-stream] AI Gateway enabled for request: ${useAIGateway}`);
         console.log(`[generate-ai-code-stream] Model string: ${model}`);
 
         // Make streaming API call with appropriate provider
         const streamOptions: any = {
-          model: modelProvider(actualModel),
+          model: aiModel,
           messages: [
             { 
               role: 'system', 
@@ -1306,7 +1388,8 @@ It's better to have 3 complete files than 10 incomplete files.`
             }
           ],
           maxTokens: 8192, // Reduce to ensure completion
-          stopSequences: [] // Don't stop early
+          stopSequences: [], // Don't stop early
+          maxRetries: 0
           // Note: Neither Groq nor Anthropic models support tool/function calling in this context
           // We use XML tags for package detection instead
         };
@@ -1317,7 +1400,7 @@ It's better to have 3 complete files than 10 incomplete files.`
         }
         
         // Add reasoning effort for GPT-5 models
-        if (isOpenAI) {
+        if (model.startsWith('openai/')) {
           streamOptions.experimental_providerMetadata = {
             openai: {
               reasoningEffort: 'high'
@@ -1328,6 +1411,7 @@ It's better to have 3 complete files than 10 incomplete files.`
         let result;
         let retryCount = 0;
         const maxRetries = 2;
+        let usedFallbackModel = false;
         
         while (retryCount <= maxRetries) {
           try {
@@ -1335,9 +1419,38 @@ It's better to have 3 complete files than 10 incomplete files.`
             break; // Success, exit retry loop
           } catch (streamError: any) {
             console.error(`[generate-ai-code-stream] Error calling streamText (attempt ${retryCount + 1}/${maxRetries + 1}):`, streamError);
-            
+
+            if (model.startsWith('google/') && isQuotaError(streamError) && !usedFallbackModel) {
+              const fallback = getFallbackModel(model, useAIGateway);
+
+              if (fallback) {
+                usedFallbackModel = true;
+                finalModelId = fallback.actualModel;
+                streamOptions.model = fallback.model;
+
+                await sendProgress({
+                  type: 'info',
+                  message: `Gemini quota is exhausted. Falling back to ${fallback.label}...`
+                });
+
+                continue;
+              }
+            }
+
+            if (model.startsWith('openai/') && isModelNotFoundError(streamError) && finalModelId !== 'gpt-4o-mini') {
+              finalModelId = 'gpt-4o-mini';
+              streamOptions.model = useAIGateway ? ('openai/gpt-4o-mini' as any) : createOpenAI({ apiKey: process.env.OPENAI_API_KEY, baseURL: process.env.OPENAI_BASE_URL })('gpt-4o-mini');
+
+              await sendProgress({
+                type: 'info',
+                message: 'Selected OpenAI model is unavailable. Falling back to GPT-4o Mini...'
+              });
+
+              continue;
+            }
+             
             // Check if this is a Groq service unavailable error
-            const isGroqServiceError = isKimiGroq && streamError.message?.includes('Service unavailable');
+            const isGroqServiceError = model === 'moonshotai/kimi-k2-instruct-0905' && streamError.message?.includes('Service unavailable');
             const isRetryableError = streamError.message?.includes('Service unavailable') || 
                                     streamError.message?.includes('rate limit') ||
                                     streamError.message?.includes('timeout');
@@ -1357,22 +1470,24 @@ It's better to have 3 complete files than 10 incomplete files.`
               
               // If Groq fails, try switching to a fallback model
               if (isGroqServiceError && retryCount === maxRetries) {
-                console.log('[generate-ai-code-stream] Groq service unavailable, falling back to GPT-4');
-                streamOptions.model = openai('gpt-4-turbo');
-                actualModel = 'gpt-4-turbo';
+                console.log('[generate-ai-code-stream] Groq service unavailable, falling back to GPT-4o');
+                streamOptions.model = useAIGateway ? 'openai/gpt-4o' : openai('gpt-4o');
+                finalModelId = useAIGateway ? 'openai/gpt-4o' : 'gpt-4o';
               }
             } else {
               // Final error, send to user
               await sendProgress({ 
                 type: 'error', 
-                message: `Failed to initialize ${isGoogle ? 'Gemini' : isAnthropic ? 'Claude' : isOpenAI ? 'GPT-5' : isKimiGroq ? 'Kimi (Groq)' : 'Groq'} streaming: ${streamError.message}` 
+                message: `Failed to initialize model streaming: ${streamError.message}` 
               });
               
               // If this is a Google model error, provide helpful info
-              if (isGoogle) {
+              if (model.startsWith('google/')) {
                 await sendProgress({ 
                   type: 'info', 
-                  message: 'Tip: Make sure your GEMINI_API_KEY is set correctly and has proper permissions.' 
+                  message: useAIGateway
+                    ? 'Tip: Make sure your AI_GATEWAY_API_KEY is valid and the selected Gemini model is enabled in Vercel AI Gateway.'
+                    : 'Tip: Make sure your GEMINI_API_KEY is set correctly and has proper permissions.' 
                 });
               }
               
