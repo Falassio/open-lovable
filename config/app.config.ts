@@ -52,10 +52,11 @@ export const appConfig = {
   // AI Model Configuration
   ai: {
     // Default AI model
-    defaultModel: 'google/gemma-4-26b-a4b-it',
+    defaultModel: 'dgx/qwen3.6:35b',
     
     // Available models
     availableModels: [
+      'dgx/qwen3.6:35b',
       'openai/gpt-4o',
       'openai/gpt-4o-mini',
       'openai/gpt-5',
@@ -67,6 +68,7 @@ export const appConfig = {
     
     // Model display names
     modelDisplayNames: {
+      'dgx/qwen3.6:35b': 'DGX Qwen 3.6 35B',
       'openai/gpt-4o': 'GPT-4o',
       'openai/gpt-4o-mini': 'GPT-4o Mini',
       'openai/gpt-5': 'GPT-5',
@@ -78,6 +80,10 @@ export const appConfig = {
     
     // Model API configuration
     modelApiConfig: {
+      'dgx/qwen3.6:35b': {
+        provider: 'dgx',
+        model: 'qwen3.6:35b'
+      },
       'moonshotai/kimi-k2-instruct-0905': {
         provider: 'groq',
         model: 'moonshotai/kimi-k2-instruct-0905'

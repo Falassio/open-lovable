@@ -127,6 +127,7 @@ function AISandboxPage() {
   const chatMessagesRef = useRef<HTMLDivElement>(null);
   const codeDisplayRef = useRef<HTMLDivElement>(null);
   const screenshotRequestRef = useRef<string | null>(null);
+  const sandboxRecoveryRef = useRef<boolean>(false);
   
   const [codeApplicationState, setCodeApplicationState] = useState<CodeApplicationState>({
     stage: null
@@ -357,6 +358,16 @@ function AISandboxPage() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (!sandboxData?.url) return;
+
+    const interval = window.setInterval(() => {
+      checkSandboxStatus();
+    }, 10000);
+
+    return () => window.clearInterval(interval);
+  }, [sandboxData?.url]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
     if (chatMessagesRef.current) {
       chatMessagesRef.current.scrollTop = chatMessagesRef.current.scrollHeight;
     }
@@ -502,7 +513,25 @@ function AISandboxPage() {
       } else if (data.active && !data.healthy) {
         // Sandbox exists but not responding
         updateStatus('Sandbox not responding', false);
-        // Keep existing sandboxData if we have it - don't clear it
+
+        const shouldRecreateSandbox =
+          data.errorCode === 'SANDBOX_NOT_LISTENING' ||
+          data.errorCode === 'HTTP_502' ||
+          data.errorCode === 'HTTP_410' ||
+          String(data.error || '').includes('SANDBOX_NOT_LISTENING') ||
+          String(data.error || '').includes('not listening');
+
+        if (shouldRecreateSandbox && !sandboxRecoveryRef.current) {
+          sandboxRecoveryRef.current = true;
+          console.warn('[checkSandboxStatus] Sandbox is not listening. Creating a clean replacement sandbox...', data);
+          addChatMessage('Sandbox is no longer listening. Creating a clean replacement sandbox...', 'system');
+
+          try {
+            await createSandbox(false);
+          } finally {
+            sandboxRecoveryRef.current = false;
+          }
+        }
       } else {
         // Only clear sandboxData if we don't already have it or if we're explicitly checking from a fresh state
         // This prevents clearing sandboxData during normal operation when it should persist

@@ -72,13 +72,14 @@ export class TwentyFirstClient {
         },
       });
 
+      const content = (result as any).content as Array<{ text?: string }> | undefined;
+
       if (result.isError) {
-        console.error("[21st.dev] Error generating component:", result.content);
+        console.error("[21st.dev] Error generating component:", content);
         return null;
       }
 
-      const content = result.content[0] as any;
-      return content?.text || null;
+      return content?.[0]?.text || null;
     } catch (error) {
       console.error("[21st.dev] Error calling 21st.dev:", error);
       return null;

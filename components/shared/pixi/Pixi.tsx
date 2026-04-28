@@ -49,6 +49,8 @@ export default function Pixi({
       if (!canvas) return;
 
       const cleanupFunctions: (() => void)[] = [];
+      let cancelled = false;
+      let initialized = false;
 
       canvas.style.opacity = "0";
 
@@ -59,37 +61,69 @@ export default function Pixi({
       const app = new Application();
 
       cleanupFunctions.push(() => {
-        if (isDestroyed(app)) return;
-
-        app.destroy(
-          {},
-          {
-            children: true,
-            context: true,
-            style: true,
-          },
-        );
-
+        cancelled = true;
         canvas.style.opacity = "0";
+
+        if (!initialized || isDestroyed(app)) return;
+
+        app.stop();
+
+        try {
+          app.destroy(
+            {},
+            {
+              children: true,
+              context: true,
+              style: true,
+            },
+          );
+        } catch (error) {
+          console.warn("[Pixi] Failed to destroy app cleanly:", error);
+        }
       });
 
       (async () => {
-        await app.init({
-          canvas: canvas,
-          resolution: resolution * resolutionFromParams,
-          width: canvas.clientWidth,
-          height: canvas.clientHeight,
-          antialias: false,
-          hello: false,
+        try {
+          await app.init({
+            canvas: canvas,
+            resolution: resolution * resolutionFromParams,
+            width: canvas.clientWidth,
+            height: canvas.clientHeight,
+            antialias: false,
+            hello: false,
 
-          autoStart: true,
-          sharedTicker: false,
-          clearBeforeRender: true,
+            autoStart: true,
+            sharedTicker: false,
+            clearBeforeRender: true,
 
-          eventMode: "passive",
+            eventMode: "passive",
 
-          ...initOptions,
-        });
+            ...initOptions,
+          });
+        } catch (error) {
+          console.warn("[Pixi] Failed to initialize app:", error);
+          return;
+        }
+
+        initialized = true;
+
+        if (cancelled || isDestroyed(app)) {
+          try {
+            app.destroy(
+              {},
+              {
+                children: true,
+                context: true,
+                style: true,
+              },
+            );
+          } catch {
+            // Ignore teardown races during React remounts.
+          }
+          return;
+        }
+
+        if (isDestroyed(app)) return;
 
         let tickerCount = 0;
         const originalAdd = app.ticker.add;
@@ -123,6 +157,7 @@ export default function Pixi({
         const activeAnimations: ReturnType<typeof animate>[] = [];
 
         const startTicker = () => {
+          if (cancelled || isDestroyed(app)) return;
           app.ticker.start();
 
           activeAnimations.forEach((animation) => {
@@ -131,6 +166,7 @@ export default function Pixi({
         };
 
         const stopTicker = () => {
+          if (cancelled || isDestroyed(app)) return;
           app.ticker.stop();
 
           activeAnimations.forEach((animation) => {
@@ -151,11 +187,14 @@ export default function Pixi({
         }) as typeof animate;
 
         for (const ticker of tickers) {
+          if (cancelled || isDestroyed(app)) break;
           ticker({
             app,
             canvas,
           });
         }
+
+        if (cancelled || isDestroyed(app)) return;
 
         app.stage.interactive = false;
         app.stage.cullable = true;
@@ -165,11 +204,13 @@ export default function Pixi({
         app.render();
 
         setTimeout(() => {
+          if (cancelled || !canvas.isConnected || isDestroyed(app)) return;
           onInitialized?.({ canvas });
           canvas.style.opacity = "1";
         }, 100);
 
         const observer = new IntersectionObserver(([entry]) => {
+          if (cancelled || isDestroyed(app)) return;
           if (entry.isIntersecting) {
             if (tickerCount !== 0 || !smartStop) startTicker();
           } else {
@@ -178,6 +219,7 @@ export default function Pixi({
         });
 
         const resizeObserver = new ResizeObserver(() => {
+          if (cancelled || isDestroyed(app) || !canvas.isConnected) return;
           app.renderer.resize(canvas.clientWidth, canvas.clientHeight);
           app.renderer.render(app.stage);
         });

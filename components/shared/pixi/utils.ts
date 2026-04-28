@@ -4,10 +4,14 @@
 import { Application, Assets, Sprite, Texture } from "pixi.js";
 
 export const isDestroyed = (app: Application) => {
-  if (!app.ticker || !app.renderer || !app.stage || !app.renderer.gl)
-    return true;
+  try {
+    if (!app.ticker || !app.renderer || !app.stage || !app.renderer.gl)
+      return true;
 
-  return app.renderer.gl.isContextLost();
+    return app.renderer.gl.isContextLost();
+  } catch {
+    return true;
+  }
 };
 
 export const generateTexture = (app: Application, graphic: any) => {
@@ -55,6 +59,7 @@ export const createRenderWithFPS = (app: Application, fps: number) => {
 
 export const waitUntilPixiIsReady = (app: Application) => {
   return new Promise((resolve) => {
+    if (isDestroyed(app)) return resolve(undefined);
     app.canvas.addEventListener("pixi-initialized", resolve);
   });
 };

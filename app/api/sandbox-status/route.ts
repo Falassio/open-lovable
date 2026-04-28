@@ -15,6 +15,8 @@ export async function GET() {
 
     let sandboxHealthy = false;
     let sandboxInfo = null;
+    let sandboxErrorCode: string | null = null;
+    let sandboxErrorMessage: string | null = null;
 
     if (sandboxExists && provider) {
       try {
@@ -32,8 +34,8 @@ export async function GET() {
           try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 2000);
-            const ping = await fetch(sandboxInfo.url, { 
-              method: 'HEAD', 
+            const ping = await fetch(sandboxInfo.url, {
+              method: 'GET',
               signal: controller.signal,
               cache: 'no-store'
             });
@@ -41,10 +43,15 @@ export async function GET() {
             sandboxHealthy = ping.ok || ping.status === 404; // 404 is okay (index.html might not be there yet)
             if (ping.status === 410 || ping.status === 502) {
               sandboxHealthy = false;
+              sandboxErrorMessage = await ping.text().catch(() => `Sandbox returned ${ping.status}`);
+              sandboxErrorCode = sandboxErrorMessage.includes('SANDBOX_NOT_LISTENING')
+                ? 'SANDBOX_NOT_LISTENING'
+                : `HTTP_${ping.status}`;
               console.warn(`[sandbox-status] Sandbox returned ${ping.status}`);
             }
           } catch (e) {
             sandboxHealthy = false;
+            sandboxErrorMessage = e instanceof Error ? e.message : 'Sandbox network ping failed';
             console.error('[sandbox-status] Network ping failed:', e);
           }
         } else {
@@ -61,6 +68,8 @@ export async function GET() {
       active: sandboxExists,
       healthy: sandboxHealthy,
       sandboxData: sandboxInfo,
+      errorCode: sandboxErrorCode,
+      error: sandboxErrorMessage,
       message: sandboxHealthy 
       ? 'Sandbox is active and healthy' 
       : sandboxExists 

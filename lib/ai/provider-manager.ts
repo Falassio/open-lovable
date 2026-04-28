@@ -4,7 +4,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 
-type ProviderName = 'openai' | 'anthropic' | 'groq' | 'google';
+type ProviderName = 'openai' | 'anthropic' | 'groq' | 'google' | 'dgx';
 
 // Client function type returned by @ai-sdk providers
 export type ProviderClient =
@@ -27,7 +27,7 @@ const isUsingAIGateway = !!aiGatewayApiKey && forceAIGateway;
 const clientCache = new Map<string, ProviderClient>();
 
 function getEnvDefaults(provider: ProviderName): { apiKey?: string; baseURL?: string } {
-  if (isUsingAIGateway) {
+  if (isUsingAIGateway && provider !== 'dgx') {
     return { apiKey: aiGatewayApiKey, baseURL: aiGatewayBaseURL };
   }
 
@@ -41,13 +41,18 @@ function getEnvDefaults(provider: ProviderName): { apiKey?: string; baseURL?: st
       return { apiKey: process.env.GROQ_API_KEY, baseURL: process.env.GROQ_BASE_URL };
     case 'google':
       return { apiKey: process.env.GEMINI_API_KEY, baseURL: process.env.GEMINI_BASE_URL };
+    case 'dgx':
+      return {
+        apiKey: process.env.DGX_API_KEY || 'ollama',
+        baseURL: process.env.DGX_BASE_URL || 'https://tunnel-ollama-dgx-u49619.vm.elestio.app/v1'
+      };
     default:
       return {};
   }
 }
 
 function getOrCreateClient(provider: ProviderName, apiKey?: string, baseURL?: string): ProviderClient {
-  const effective = isUsingAIGateway
+  const effective = isUsingAIGateway && provider !== 'dgx'
     ? { apiKey: aiGatewayApiKey, baseURL: aiGatewayBaseURL }
     : { apiKey, baseURL };
 
@@ -68,6 +73,9 @@ function getOrCreateClient(provider: ProviderName, apiKey?: string, baseURL?: st
       break;
     case 'google':
       client = createGoogleGenerativeAI({ apiKey: effective.apiKey || getEnvDefaults('google').apiKey, baseURL: effective.baseURL ?? getEnvDefaults('google').baseURL });
+      break;
+    case 'dgx':
+      client = createOpenAI({ apiKey: effective.apiKey || getEnvDefaults('dgx').apiKey, baseURL: effective.baseURL ?? getEnvDefaults('dgx').baseURL });
       break;
     default:
       client = createGroq({ apiKey: effective.apiKey || getEnvDefaults('groq').apiKey, baseURL: effective.baseURL ?? getEnvDefaults('groq').baseURL });
@@ -90,7 +98,13 @@ export function getProviderForModel(modelId: string): ProviderResolution {
   const isAnthropic = modelId.startsWith('anthropic/');
   const isOpenAI = modelId.startsWith('openai/');
   const isGoogle = modelId.startsWith('google/');
+  const isDgx = modelId.startsWith('dgx/');
   const isKimiGroq = modelId === 'moonshotai/kimi-k2-instruct-0905';
+
+  if (isDgx) {
+    const client = getOrCreateClient('dgx');
+    return { client, actualModel: process.env.DGX_MODEL || modelId.replace('dgx/', '') };
+  }
 
   if (isKimiGroq) {
     const client = getOrCreateClient('groq');
@@ -118,6 +132,3 @@ export function getProviderForModel(modelId: string): ProviderResolution {
 }
 
 export default getProviderForModel;
-
-
-

@@ -57,14 +57,15 @@ export class ContextSevenClient {
         arguments: { packageName },
       });
 
+      const content = (result as any).content as Array<{ text?: string }> | undefined;
+
       if (result.isError) {
-        console.error("[Context7] Error resolving library ID:", result.content);
+        console.error("[Context7] Error resolving library ID:", content);
         return null;
       }
 
       // Assuming the result content has the ID
-      const content = result.content[0] as any;
-      return content?.text || null;
+      return content?.[0]?.text || null;
     } catch (error) {
       console.error("[Context7] Error calling resolve-library-id:", error);
       return null;
@@ -88,13 +89,14 @@ export class ContextSevenClient {
         },
       });
 
+      const content = (result as any).content as Array<{ text?: string }> | undefined;
+
       if (result.isError) {
-        console.error("[Context7] Error querying docs:", result.content);
+        console.error("[Context7] Error querying docs:", content);
         return null;
       }
 
-      const content = result.content[0] as any;
-      return content?.text || null;
+      return content?.[0]?.text || null;
     } catch (error) {
       console.error("[Context7] Error calling query-docs:", error);
       return null;

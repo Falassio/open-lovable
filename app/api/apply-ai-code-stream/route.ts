@@ -304,6 +304,16 @@ export async function POST(request: NextRequest) {
       global.existingFiles = new Set<string>();
     }
 
+    // Create a response stream early because sandbox auto-creation reports progress.
+    const encoder = new TextEncoder();
+    const stream = new TransformStream();
+    const writer = stream.writable.getWriter();
+
+    const sendProgress = async (data: any) => {
+      const message = `data: ${JSON.stringify(data)}\n\n`;
+      await writer.write(encoder.encode(message));
+    };
+
     // Try to get provider from sandbox manager first
     let provider = sandboxId ? sandboxManager.getProvider(sandboxId) : sandboxManager.getActiveProvider();
 
@@ -363,19 +373,6 @@ export async function POST(request: NextRequest) {
         }, { status: 500 });
       }
     }
-
-
-    // Create a response stream for real-time updates
-    const encoder = new TextEncoder();
-    const stream = new TransformStream();
-    const writer = stream.writable.getWriter();
-
-    // Function to send progress updates
-    const sendProgress = async (data: any) => {
-      const message = `data: ${JSON.stringify(data)}\n\n`;
-      await writer.write(encoder.encode(message));
-    };
-
     // Start processing in background (pass provider and request to the async function)
     (async (providerInstance, req) => {
       const results = {

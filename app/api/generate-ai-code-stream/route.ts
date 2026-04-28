@@ -12,6 +12,7 @@ import type { ConversationState, ConversationMessage, ConversationEdit } from '@
 import { appConfig } from '@/config/app.config';
 import { getProviderForModel } from '@/lib/ai/provider-manager';
 import { performAgenticResearch } from '@/lib/ai/research-agent';
+import { isDgxTimeoutError, streamDgxOllamaText } from '@/lib/ai/dgx-ollama';
 
 // Force dynamic route to enable streaming
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,7 @@ const hasAIGatewayKey = !!process.env.AI_GATEWAY_API_KEY;
 const forceAIGateway = process.env.AI_GATEWAY_FORCE === 'true';
 
 function hasDirectProviderKey(model: string) {
+  if (model.startsWith('dgx/')) return true;
   if (model.startsWith('google/')) return !!process.env.GEMINI_API_KEY;
   if (model.startsWith('anthropic/')) return !!process.env.ANTHROPIC_API_KEY;
   if (model === 'moonshotai/kimi-k2-instruct-0905' || model.includes('gpt-oss')) return !!process.env.GROQ_API_KEY;
@@ -41,10 +43,16 @@ function isModelNotFoundError(error: unknown) {
   return message.includes('model_not_found') || message.includes('does not exist or you do not have access');
 }
 
+function getDgxFallbackModel(currentModel: string) {
+  const fallbackModel = process.env.DGX_FALLBACK_MODEL || 'dolphin3:8b-llama3.1-fp16';
+  return currentModel === fallbackModel ? null : fallbackModel;
+}
+
 console.log('[generate-ai-code-stream] AI Gateway config:', {
   hasAIGatewayKey,
   forceAIGateway,
   hasGroqKey: !!process.env.GROQ_API_KEY,
+  hasDgxKey: !!process.env.DGX_API_KEY,
   hasGeminiKey: !!process.env.GEMINI_API_KEY,
   hasOpenAIKey: !!process.env.OPENAI_API_KEY,
   hasAnthropicKey: !!process.env.ANTHROPIC_API_KEY
@@ -69,7 +77,20 @@ const openai = createOpenAI({
 });
 
 function getFallbackModel(excludeModel: string, useAIGateway: boolean) {
-  if (!useAIGateway && process.env.OPENAI_API_KEY && excludeModel !== 'openai/gpt-4o') {
+  if (excludeModel !== 'dgx/qwen3.6:35b') {
+    const { client, actualModel } = getProviderForModel('dgx/qwen3.6:35b');
+    return {
+      model: client(actualModel),
+      label: 'DGX Qwen 3.6 35B',
+      actualModel
+    };
+  }
+
+  if (process.env.ALLOW_EXTERNAL_AI_FALLBACKS !== 'true') {
+    return null;
+  }
+
+  if (!useAIGateway && process.env.OPENAI_API_KEY) {
     return {
       model: openai('gpt-4o'),
       label: 'GPT-4o',
@@ -77,7 +98,7 @@ function getFallbackModel(excludeModel: string, useAIGateway: boolean) {
     };
   }
 
-  if (!useAIGateway && process.env.OPENAI_API_KEY && excludeModel !== 'openai/gpt-4o-mini') {
+  if (!useAIGateway && process.env.OPENAI_API_KEY) {
     return {
       model: openai('gpt-4o-mini'),
       label: 'GPT-4o Mini',
@@ -85,7 +106,7 @@ function getFallbackModel(excludeModel: string, useAIGateway: boolean) {
     };
   }
 
-  if (!useAIGateway && process.env.GROQ_API_KEY && excludeModel !== 'moonshotai/kimi-k2-instruct-0905') {
+  if (!useAIGateway && process.env.GROQ_API_KEY) {
     return {
       model: groq('llama-3.3-70b-versatile'),
       label: 'Llama 3.3 70B (Groq)',
@@ -93,7 +114,7 @@ function getFallbackModel(excludeModel: string, useAIGateway: boolean) {
     };
   }
 
-  if (!useAIGateway && process.env.ANTHROPIC_API_KEY && excludeModel !== 'anthropic/claude-sonnet-4-20250514') {
+  if (!useAIGateway && process.env.ANTHROPIC_API_KEY) {
     return {
       model: anthropic('claude-sonnet-4-20250514'),
       label: 'Claude Sonnet 4',
@@ -101,7 +122,7 @@ function getFallbackModel(excludeModel: string, useAIGateway: boolean) {
     };
   }
 
-  if (hasAIGatewayKey && excludeModel !== 'openai/gpt-4o') {
+  if (hasAIGatewayKey) {
     return {
       model: 'openai/gpt-4o',
       label: 'GPT-4o via AI Gateway',
@@ -163,17 +184,9 @@ export async function POST(request: NextRequest) {
     const baseUrl = request.nextUrl.origin;
     let model = body.model || appConfig.ai.defaultModel;
 
-    const isConfiguredModel = !!appConfig.ai.modelApiConfig?.[model as keyof typeof appConfig.ai.modelApiConfig];
-
-    // Only reroute if it's NOT a custom configured model
-    if (!isConfiguredModel) {
-      if ((model.startsWith('google/') || model === 'moonshotai/kimi-k2-instruct-0905') && process.env.OPENAI_API_KEY) {
-        console.warn(`[generate-ai-code-stream] Rerouting unavailable/quota-limited model ${model} to GPT-4o.`);
-        model = 'openai/gpt-4o';
-      } else if (model.startsWith('google/') && process.env.GROQ_API_KEY && process.env.ALLOW_GEMINI_GENERATION !== 'true') {
-        console.warn(`[generate-ai-code-stream] Gemini generation is disabled by default because the configured project has no quota. Rerouting ${model} to Llama 3.3 70B (Groq). Set ALLOW_GEMINI_GENERATION=true to force Gemini.`);
-        model = 'llama-3.3-70b-versatile';
-      }
+    if (!model.startsWith('dgx/') && process.env.USE_DGX_GENERATION !== 'false') {
+      console.warn(`[generate-ai-code-stream] Rerouting ${model} to local DGX model. Set USE_DGX_GENERATION=false to allow external providers.`);
+      model = appConfig.ai.defaultModel;
     }
     
     console.log('[generate-ai-code-stream] Received request:');
@@ -1031,9 +1044,8 @@ MORPH FAST APPLY MODE (EDIT-ONLY):
 
         // Build full prompt with context
         let fullPrompt = prompt;
+        const contextParts: string[] = [];
         if (context) {
-          const contextParts = [];
-          
           if (context.sandboxId) {
             contextParts.push(`Current sandbox ID: ${context.sandboxId}`);
           }
@@ -1415,10 +1427,33 @@ It's better to have 3 complete files than 10 incomplete files.`
         
         while (retryCount <= maxRetries) {
           try {
-            result = await streamText(streamOptions);
+            result = model.startsWith('dgx/')
+              ? await streamDgxOllamaText({
+                  model: finalModelId,
+                  messages: streamOptions.messages,
+                  temperature: streamOptions.temperature,
+                  maxTokens: streamOptions.maxTokens,
+                })
+              : await streamText(streamOptions);
             break; // Success, exit retry loop
           } catch (streamError: any) {
             console.error(`[generate-ai-code-stream] Error calling streamText (attempt ${retryCount + 1}/${maxRetries + 1}):`, streamError);
+
+            if (model.startsWith('dgx/') && isDgxTimeoutError(streamError) && !usedFallbackModel) {
+              const fallbackModel = getDgxFallbackModel(finalModelId);
+
+              if (fallbackModel) {
+                usedFallbackModel = true;
+                finalModelId = fallbackModel;
+
+                await sendProgress({
+                  type: 'info',
+                  message: `DGX model timed out. Falling back to local model ${fallbackModel}...`
+                });
+
+                continue;
+              }
+            }
 
             if (model.startsWith('google/') && isQuotaError(streamError) && !usedFallbackModel) {
               const fallback = getFallbackModel(model, useAIGateway);

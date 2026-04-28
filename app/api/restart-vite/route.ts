@@ -1,3 +1,4 @@
+import { NextResponse } from 'next/server';
 import { sandboxManager } from '@/lib/sandbox/sandbox-manager';
 
 declare global {

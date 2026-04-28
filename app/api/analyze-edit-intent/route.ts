@@ -5,12 +5,15 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { generateObject } from 'ai';
 import { z } from 'zod';
+import { appConfig } from '@/config/app.config';
+import { generateDgxOllamaJson } from '@/lib/ai/dgx-ollama';
 // import type { FileManifest } from '@/types/file-manifest'; // Type is used implicitly through manifest parameter
 
 const hasAIGatewayKey = !!process.env.AI_GATEWAY_API_KEY;
 const forceAIGateway = process.env.AI_GATEWAY_FORCE === 'true';
 
 function hasDirectProviderKey(model: string) {
+  if (model.startsWith('dgx/')) return true;
   if (model.startsWith('google/')) return !!process.env.GEMINI_API_KEY;
   if (model.startsWith('anthropic/')) return !!process.env.ANTHROPIC_API_KEY;
   if (model === 'moonshotai/kimi-k2-instruct-0905' || model.includes('gpt-oss')) return !!process.env.GROQ_API_KEY;
@@ -34,6 +37,11 @@ const anthropic = createAnthropic({
 const openai = createOpenAI({
   apiKey: process.env.OPENAI_API_KEY,
   baseURL: process.env.OPENAI_BASE_URL,
+});
+
+const dgx = createOpenAI({
+  apiKey: process.env.DGX_API_KEY || 'ollama',
+  baseURL: process.env.DGX_BASE_URL || 'https://tunnel-ollama-dgx-u49619.vm.elestio.app/v1',
 });
 
 const googleGenerativeAI = createGoogleGenerativeAI({
@@ -70,7 +78,14 @@ const searchPlanSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const { prompt, manifest, model = 'openai/gpt-oss-20b' } = await request.json();
+    const body = await request.json();
+    const { prompt, manifest } = body;
+    let model = body.model || appConfig.ai.defaultModel;
+
+    if (!model.startsWith('dgx/') && process.env.USE_DGX_GENERATION !== 'false') {
+      console.warn(`[analyze-edit-intent] Rerouting ${model} to local DGX model. Set USE_DGX_GENERATION=false to allow external providers.`);
+      model = appConfig.ai.defaultModel;
+    }
     
     console.log('[analyze-edit-intent] Request received');
     console.log('[analyze-edit-intent] Prompt:', prompt);
@@ -112,10 +127,43 @@ export async function POST(request: NextRequest) {
     console.log('[analyze-edit-intent] Analyzing prompt:', prompt);
     console.log('[analyze-edit-intent] File summary preview:', fileSummary.split('\n').slice(0, 5).join('\n'));
     
+    const systemPrompt = `You are an expert at planning code searches. Your job is to create a search strategy to find the exact code that needs to be edited.
+
+DO NOT GUESS which files to edit. Instead, provide specific search terms that will locate the code.
+
+Return ONLY valid JSON with this shape:
+{"editType":"UPDATE_COMPONENT|ADD_FEATURE|FIX_ISSUE|UPDATE_STYLE|REFACTOR|ADD_DEPENDENCY|REMOVE_ELEMENT","reasoning":"string","searchTerms":["string"],"regexPatterns":["string"],"fileTypesToSearch":[".jsx",".tsx",".js",".ts"],"expectedMatches":1}
+
+Current project structure for context:
+${fileSummary}`;
+
+    const userPrompt = `User request: "${prompt}"
+
+Create a search plan to find the exact code that needs to be modified. Include specific search terms and patterns.`;
+
+    if (model.startsWith('dgx/')) {
+      const searchPlan = await generateDgxOllamaJson<z.infer<typeof searchPlanSchema>>({
+        model: process.env.DGX_MODEL || model.replace('dgx/', ''),
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ],
+      });
+
+      const parsedSearchPlan = searchPlanSchema.parse(searchPlan);
+
+      return NextResponse.json({
+        success: true,
+        searchPlan: parsedSearchPlan
+      });
+    }
+
     // Select the appropriate AI model based on the request
     let aiModel;
     if (shouldUseAIGatewayForModel(model)) {
       aiModel = model;
+    } else if (model.startsWith('dgx/')) {
+      aiModel = dgx(process.env.DGX_MODEL || model.replace('dgx/', ''));
     } else if (model.startsWith('anthropic/')) {
       aiModel = anthropic(model.replace('anthropic/', ''));
     } else if (model.startsWith('openai/')) {
@@ -140,9 +188,7 @@ export async function POST(request: NextRequest) {
       messages: [
         {
           role: 'system',
-          content: `You are an expert at planning code searches. Your job is to create a search strategy to find the exact code that needs to be edited.
-
-DO NOT GUESS which files to edit. Instead, provide specific search terms that will locate the code.
+          content: `${systemPrompt}
 
 SEARCH STRATEGY RULES:
 1. For text changes (e.g., "change 'Start Deploying' to 'Go Now'"):
@@ -166,14 +212,11 @@ SEARCH STRATEGY RULES:
    - Include multiple search terms for redundancy
    - Add regex patterns for structural searches
 
-Current project structure for context:
-${fileSummary}`
+`
         },
         {
           role: 'user',
-          content: `User request: "${prompt}"
-
-Create a search plan to find the exact code that needs to be modified. Include specific search terms and patterns.`
+          content: userPrompt
         }
       ]
     });
