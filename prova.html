@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+  <meta name="description" content="Cortivo Noale - Ristorante e birreria artigianale a Noale (VE). Scopri la Birra Tempesta di produzione propria, piatti vegetariani, vegani e senza glutine. Prenota un tavolo o ordina per asporto.">
+  <meta name="keywords" content="Cortivo Noale, ristorante Noale, birreria artigianale, Birra Tempesta, pub Noale, cibo senza glutine, vegano, vegetariano, prenotazione Noale, asporto Noale">
+  <meta name="author" content="Cortivo Noale">
+  <meta name="theme-color" content="#2F2F2F">
+  <title>Cortivo Noale | Ristorante & Birreria Artigianale – Noale (VE)</title>
+  <!-- Google Fonts: Bebas Neue + Lato -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Lato:wght@300;400;700&display=swap" rel="stylesheet">
+  <style>
+    /* ----- VARIABILI E RESET ----- */
+    :root {
+      --ambra: #B76E2E;
+      --oro-scuro: #C58B3D;
+      --testa-moro: #4A2C2A;
+      --antracite: #2F2F2F;
+      --crema: #F5E6D3;
+      --grigio-chiaro: #EAE2D6;
+      --bianco: #FFF;
+      --font-titoli: 'Bebas Neue', 'Impact', sans-serif;
+      --font-corpo: 'Lato', 'Segoe UI', sans-serif;
+      --shadow: 0 6px 20px rgba(0,0,0,0.15);
+      --border-radius: 8px;
+    }
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html {
+      scroll-behavior: smooth;
+      font-size: 16px;
+    }
+    body {
+      font-family: var(--font-corpo);
+      background-color: var(--bianco);
+      color: var(--antracite);
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+    img {
+      max-width: 100%;
+      display: block;
+    }
+    a {
+      text-decoration: none;
+      color: inherit;
+    }
+    ul {
+      list-style: none;
+    }
+
+    /* ----- TIPOGRAFIA ----- */
+    h1, h2, h3, .logo, .btn, .nav-link, .hero-title, .section-title {
+      font-family: var(--font-titoli);
+      letter-spacing: 1.5px;
+    }
+    .section-title {
+      font-size: clamp(2.4rem, 8vw, 3.5rem);
+      text-align: center;
+      margin-bottom: 2rem;
+      color: var(--testa-moro);
+      position: relative;
+      text-transform: uppercase;
+    }
+    .section-title::after {
+      content: '';
+      display: block;
+      width: 60px;
+      height: 4px;
+      background: var(--oro-scuro);
+      margin: 0.8rem auto 0;
+      border-radius: 2px;
+    }
+
+    /* ----- HEADER & NAVIGAZIONE MOBILE-FIRST ----- */
+    .site-header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      background: rgba(47, 47, 47, 0.92);
+      backdrop-filter: blur(10px);
+      z-index: 1000;
+      padding: 0.8rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background 0.3s;
+    }
+    .logo {
+      font-size: 2rem;
+      color: var(--crema);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .logo-icon {
+      width: 40px;
+      height: 40px;
+      background: var(--oro-scuro);
+      mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 2h14l-1 7H6L5 2zm2 9h10l-1 8H8l-1-8z" fill="%23C58B3D"/></svg>') center/contain no-repeat;
+      background-size: contain;
+    }
+    .nav-menu {
+      display: flex;
+      gap: 1.8rem;
+    }
+    .nav-link {
+      font-size: 1.3rem;
+      color: var(--crema);
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      transition: color 0.3s, border-bottom 0.3s;
+      border-bottom: 2px solid transparent;
+      padding-bottom: 4px;
+    }
+    .nav-link:hover, .nav-link:focus {
+      color: var(--oro-scuro);
+      border-bottom-color: var(--oro-scuro);
+    }
+    .hamburger {
+      display: none;
+      flex-direction: column;
+      cursor: pointer;
+      gap: 5px;
+      background: transparent;
+      border: none;
+      padding: 5px;
+    }
+    .hamburger span {
+      width: 25px;
+      height: 3px;
+      background: var(--crema);
+      border-radius: 3px;
+      transition: 0.3s;
+    }
+    @media (max-width: 768px) {
+      .hamburger {
+        display: flex;
+      }
+      .nav-menu {
+        position: fixed;
+        top: 70px;
+        left: 0;
+        width: 100%;
+        background: var(--antracite);
+        flex-direction: column;
+        align-items: center;
+        padding: 2rem 0;
+        gap: 2rem;
+        transform: translateY(-150%);
+        transition: transform 0.4s ease;
+        box-shadow: var(--shadow);
+      }
+      .nav-menu.active {
+        transform: translateY(0);
+      }
+      .nav-link {
+        font-size: 1.5rem;
+      }
+    }
+
+    /* ----- HERO SECTION ----- */
+    .hero {
+      height: 100vh;
+      min-height: 600px;
+      background: linear-gradient(135deg, #1F1A16 0%, #3A2C24 50%, #5C3D2E 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: var(--crema);
+      position: relative;
+      overflow: hidden;
+    }
+    .hero::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: radial-gradient(circle at 20% 30%, rgba(197,139,61,0.15) 0%, transparent 50%);
+      z-index: 0;
+    }
+    .hero-content {
+      position: relative;
+      z-index: 2;
+      padding: 1rem;
+      max-width: 800px;
+    }
+    .hero-title {
+      font-size: clamp(3rem, 10vw, 5.5rem);
+      line-height: 1;
+      margin-bottom: 0.5rem;
+      color: var(--oro-scuro);
+      text-shadow: 2px 2px 10px rgba(0,0,0,0.6);
+    }
+    .hero-sub {
+      font-size: clamp(1.2rem, 4vw, 1.8rem);
+      font-weight: 300;
+      margin-bottom: 2.5rem;
+      letter-spacing: 2px;
+      color: var(--grigio-chiaro);
+    }
+    .hero-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.2rem;
+      justify-content: center;
+    }
+    .btn {
+      display: inline-block;
+      padding: 1rem 2.2rem;
+      font-size: 1.2rem;
+      border-radius: 40px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      transition: all 0.3s ease;
+      border: none;
+      cursor: pointer;
+      font-family: var(--font-titoli);
+    }
+    .btn-primary {
+      background: var(--oro-scuro);
+      color: var(--antracite);
+    }
+    .btn-primary:hover {
+      background: var(--ambra);
+      transform: translateY(-3px);
+      box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+    }
+    .btn-outline {
+      background: transparent;
+      border: 2px solid var(--crema);
+      color: var(--crema);
+    }
+    .btn-outline:hover {
+      background: var(--crema);
+      color: var(--antracite);
+      transform: translateY(-3px);
+    }
+    .scroll-indicator {
+      position: absolute;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      animation: bounce 2s infinite;
+    }
+    @keyframes bounce {
+      0%, 20%, 50%, 80%, 100% { transform: translateX(-50%) translateY(0); }
+      40% { transform: translateX(-50%) translateY(-12px); }
+      60% { transform: translateX(-50%) translateY(-6px); }
+    }
+
+    /* ----- SEZIONE STORIA / ATMOSFERA ----- */
+    .section {
+      padding: 4rem 1.5rem;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    .about-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3rem;
+      align-items: center;
+    }
+    .about-text h3 {
+      font-size: 2rem;
+      color: var(--testa-moro);
+    }
+    .about-text p {
+      margin: 1rem 0;
+      font-size: 1.1rem;
+    }
+    .camino-icon {
+      width: 80px;
+      height: 80px;
+      margin-bottom: 1.5rem;
+    }
+    .image-placeholder {
+      background: linear-gradient(145deg, #4A3B32, #2A1F1A);
+      border-radius: var(--border-radius);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--crema);
+      min-height: 280px;
+      font-size: 1.5rem;
+      position: relative;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .image-placeholder.fireplace {
+      background: radial-gradient(circle at center, #D97D36 10%, #3A1E12 80%);
+      animation: flicker 4s infinite alternate;
+    }
+    @keyframes flicker {
+      0% { opacity: 0.9; }
+      100% { opacity: 1; background: radial-gradient(circle at 50% 50%, #E68A3E 15%, #4A1E0E 85%); }
+    }
+    @media (max-width: 768px) {
+      .about-grid {
+        grid-template-columns: 1fr;
+        text-align: center;
+      }
+      .camino-icon { margin: 0 auto 1.5rem; }
+    }
+
+    /* ----- SEZIONE BIRRA TEMPESTA ----- */
+    .tempesta-section {
+      background: var(--testa-moro);
+      color: var(--crema);
+      padding: 4rem 1.5rem;
+    }
+    .tempesta-content {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2.5rem;
+    }
+    .tempesta-video {
+      flex: 1 1 300px;
+      position: relative;
+      background: #1F1A16;
+      border-radius: var(--border-radius);
+      min-height: 250px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: var(--shadow);
+    }
+    .play-btn {
+      width: 70px;
+      height: 70px;
+      background: var(--oro-scuro);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 2.5rem;
+      color: var(--antracite);
+      transition: 0.3s;
+    }
+    .play-btn:hover {
+      background: var(--ambra);
+      transform: scale(1.1);
+    }
+    .tempesta-text {
+      flex: 1 1 300px;
+    }
+    .tempesta-text h2 {
+      font-size: 2.8rem;
+      color: var(--oro-scuro);
+    }
+    .tempesta-text p {
+      margin: 1rem 0;
+      font-size: 1.1rem;
+    }
+
+    /* ----- MENU DIGITALE ----- */
+    .menu-filters {
+      display: flex;
+      justify-content: center;
+      gap: 1rem;
+      margin-bottom: 2.5rem;
+      flex-wrap: wrap;
+    }
+    .filter-btn {
+      background: var(--grigio-chiaro);
+      border: none;
+      padding: 0.5rem 1.5rem;
+      border-radius: 30px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: 0.3s;
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-size: 0.95rem;
+    }
+    .filter-btn.active, .filter-btn:hover {
+      background: var(--oro-scuro);
+      color: white;
+    }
+    .menu-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 1.8rem;
+    }
+    .menu-item {
+      background: white;
+      border-radius: var(--border-radius);
+      padding: 1.5rem;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      transition: 0.3s;
+    }
+    .menu-item:hover {
+      transform: translateY(-5px);
+    }
+    .menu-item h4 {
+      font-size: 1.3rem;
+      margin-bottom: 0.4rem;
+      color: var(--testa-moro);
+    }
+    .dietary-icons {
+      display: flex;
+      gap: 0.4rem;
+      margin: 0.5rem 0;
+    }
+    .diet-icon {
+      width: 22px;
+      height: 22px;
+      background: var(--grigio-chiaro);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.8rem;
+      font-weight: bold;
+    }
+    .veg { background: #4CAF50; color: white; }
+    .vegan { background: #2E7D32; color: white; }
+    .gluten-free { background: #FBC02D; color: #3E2723; }
+
+    /* ----- RECENSIONI ----- */
+    .reviews-badge {
+      text-align: center;
+      background: var(--crema);
+      padding: 2rem;
+      border-radius: var(--border-radius);
+      max-width: 400px;
+      margin: 2rem auto;
+    }
+    .stars {
+      color: var(--oro-scuro);
+      font-size: 2.2rem;
+      letter-spacing: 4px;
+    }
+    .review-count {
+      font-weight: 700;
+      font-size: 1.2rem;
+    }
+
+    /* ----- CONTATTI E ORARI ----- */
+    .contacts-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2rem;
+      background: var(--antracite);
+      color: var(--crema);
+      padding: 2rem;
+      border-radius: var(--border-radius);
+    }
+    .orari-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .orari-table td {
+      padding: 0.6rem;
+      border-bottom: 1px solid #555;
+    }
+    @media (max-width: 768px) {
+      .contacts-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* ----- MODALE PRENOTAZIONE ----- */
+    .modal {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.8);
+      z-index: 2000;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal.active {
+      display: flex;
+    }
+    .modal-content {
+      background: white;
+      padding: 2rem;
+      border-radius: var(--border-radius);
+      max-width: 450px;
+      width: 90%;
+      position: relative;
+    }
+    .close-modal {
+      position: absolute;
+      top: 10px; right: 20px;
+      font-size: 2rem;
+      cursor: pointer;
+      background: none;
+      border: none;
+    }
+    .modal-content input, .modal-content select {
+      width: 100%;
+      padding: 0.7rem;
+      margin: 0.5rem 0 1rem;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      font-family: var(--font-corpo);
+    }
+
+    /* ----- FOOTER ----- */
+    .site-footer {
+      background: #1A1A1A;
+      color: var(--grigio-chiaro);
+      text-align: center;
+      padding: 2rem 1rem;
+    }
+    .social-links a {
+      font-size: 1.4rem;
+      margin: 0 0.5rem;
+      color: var(--oro-scuro);
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="logo">
+      <span class="logo-icon"></span> CORTIVO
+    </div>
+    <nav>
+      <ul class="nav-menu" id="navMenu">
+        <li><a href="#home" class="nav-link">Home</a></li>
+        <li><a href="#storia" class="nav-link">Storia</a></li>
+        <li><a href="#tempesta" class="nav-link">Birra Tempesta</a></li>
+        <li><a href="#menu" class="nav-link">Menu</a></li>
+        <li><a href="#contatti" class="nav-link">Contatti</a></li>
+      </ul>
+      <button class="hamburger" id="hamburgerBtn" aria-label="Menu">
+        <span></span><span></span><span></span>
+      </button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section id="home" class="hero">
+      <div class="hero-content">
+        <h1 class="hero-title">Cortivo Noale</h1>
+        <p class="hero-sub">Ristorante & Birreria Artigianale dal 2000</p>
+        <div class="hero-buttons">
+          <button class="btn btn-primary" id="openPrenotaModal">Prenota un Tavolo</button>
+          <button class="btn btn-outline" id="openAsportoModal">Ordina Asporto</button>
+        </div>
+      </div>
+      <div class="scroll-indicator">▼</div>
+    </section>
+
+    <!-- STORIA & ATMOSFERA -->
+    <section id="storia" class="section">
+      <h2 class="section-title">La Nostra Storia</h2>
+      <div class="about-grid">
+        <div class="about-text">
+          <svg class="camino-icon" viewBox="0 0 64 64" fill="none"><path d="M32 4L8 20v8h8l4 28h24l4-28h8v-8L32 4z" fill="#C58B3D"/><rect x="20" y="56" width="24" height="4" fill="#4A2C2A"/></svg>
+          <h3>Dal 2000, calore e gusto</h3>
+          <p>Nel cuore di Noale, Cortivo è molto più di un ristorante: è un rifugio dove il camino scoppiettante incontra piatti curati e la migliore birra artigianale. I nostri interni in stile industrial‑rustico, disposti su più livelli, creano l'atmosfera perfetta per ogni occasione.</p>
+          <p><strong>Accessibilità totale:</strong> ingresso, bagno e tavoli sono pensati per accogliere tutti.</p>
+        </div>
+        <div class="image-placeholder fireplace" aria-label="Iconico camino di Cortivo Noale">
+          🔥 CAMINO ICONICO
+        </div>
+      </div>
+    </section>
+
+    <!-- BIRRA TEMPESTA -->
+    <section id="tempesta" class="tempesta-section">
+      <div class="tempesta-content">
+        <div class="tempesta-video" id="videoPlaceholder">
+          <div class="play-btn" id="fakePlayBtn">▶</div>
+          <span style="position:absolute; bottom:10px; color:#ccc;">Video spillatura slow‑motion</span>
+        </div>
+        <div class="tempesta-text">
+          <h2>Birra Tempesta</h2>
+          <p><strong>Produzione propria, passione artigianale.</strong> La Birra Tempesta è l'anima del Cortivo: nata dalla nostra volontà di offrire un prodotto unico, segue una filiera controllata che esalta le materie prime. Ambrata, intensa, dal finale persistente: perfetta in abbinamento ai nostri piatti.</p>
+          <p>Scopri il tour del birrificio e lasciati conquistare dal sapore della tradizione brassicola veneta.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- MENU DIGITALE -->
+    <section id="menu" class="section">
+      <h2 class="section-title">Il Nostro Menu</h2>
+      <div class="menu-filters">
+        <button class="filter-btn active" data-filter="all">Tutti</button>
+        <button class="filter-btn" data-filter="veg"><span class="diet-icon veg">V</span> Vegetariano</button>
+        <button class="filter-btn" data-filter="vegan"><span class="diet-icon vegan">V+</span> Vegano</button>
+        <button class="filter-btn" data-filter="gluten"><span class="diet-icon gluten-free">GF</span> Senza glutine</button>
+      </div>
+      <div class="menu-grid" id="menuGrid">
+        <!-- items generati via JS -->
+      </div>
+      <p style="text-align:center; margin-top:1.5rem; font-size:0.9rem;">Icone allergeni sempre visibili • Menu dinamico, niente PDF</p>
+    </section>
+
+    <!-- RECENSIONI -->
+    <section class="section">
+      <div class="reviews-badge">
+        <div class="stars">★★★★★</div>
+        <p><strong>4.5 / 5</strong> su Google</p>
+        <p class="review-count">Basato su oltre 1.400 recensioni</p>
+        <a href="https://maps.app.goo.gl/EsempioCortivoNoale" target="_blank" rel="noopener" style="color:var(--ambra); font-weight:bold;">Leggi tutte le recensioni →</a>
+      </div>
+    </section>
+
+    <!-- CONTATTI & ORARI -->
+    <section id="contatti" class="section">
+      <h2 class="section-title">Contatti & Orari</h2>
+      <div class="contacts-grid">
+        <div>
+          <h3>📍 Dove siamo</h3>
+          <p>Via della Fonda, 10<br>30033 Noale (VE)</p>
+          <p>📞 <a href="tel:0415802128" style="color:var(--oro-scuro);">041 580 2128</a></p>
+          <div style="margin-top:1rem;">
+            <a href="https://www.google.com/maps/search/?api=1&query=Cortivo+Noale+Via+della+Fonda+10" target="_blank" class="btn btn-outline" style="font-size:0.9rem; padding:0.5rem 1.5rem;">Apri in Google Maps</a>
+          </div>
+        </div>
+        <div>
+          <table class="orari-table">
+            <tr><td>Lunedì – Venerdì</td><td>12:00 - 14:30</td></tr>
+            <tr><td></td><td>19:00 - 00:00</td></tr>
+            <tr><td>Sabato – Domenica</td><td>19:00 - 00:00</td></tr>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="social-links">
+      <a href="https://www.facebook.com/cortivonoale" target="_blank" rel="noopener" aria-label="Facebook Cortivo Noale">ⓕ Facebook</a>
+      <a href="#" aria-label="Instagram">📷 Instagram</a>
+    </div>
+    <p style="margin-top:0.8rem;">© 2025 Cortivo Noale – Ristorante & Birreria Artigianale | P.IVA esempio</p>
+  </footer>
+
+  <!-- MODALE PRENOTAZIONE -->
+  <div class="modal" id="prenotaModal">
+    <div class="modal-content">
+      <button class="close-modal" id="closePrenota">&times;</button>
+      <h3>Prenota un Tavolo</h3>
+      <form id="prenotaForm">
+        <input type="text" placeholder="Nome e Cognome" required>
+        <input type="tel" placeholder="Telefono" required>
+        <input type="date" required>
+        <select required><option>19:00</option><option>19:30</option><option>20:00</option><option>20:30</option></select>
+        <input type="number" placeholder="N. persone" min="1" max="12" required>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Conferma Prenotazione</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODALE ASPORTO -->
+  <div class="modal" id="asportoModal">
+    <div class="modal-content">
+      <button class="close-modal" id="closeAsporto">&times;</button>
+      <h3>Ordina per Asporto</h3>
+      <p>Chiamaci al <a href="tel:0415802128" style="color:var(--ambra);">041 580 2128</a> o consulta il menu e inviaci un messaggio.</p>
+      <form id="asportoForm">
+        <input type="text" placeholder="Il tuo nome" required>
+        <textarea placeholder="Scrivi il tuo ordine..." rows="4" style="width:100%; margin:0.5rem 0;"></textarea>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Invia richiesta</button>
+      </form>
+    </div>
+  </div>
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Restaurant",
+      "name": "Cortivo Noale",
+      "image": "https://www.cortivonoale.it/logo.png",
+      "address": {
+        "@type": "PostalAddress",
+        "streetAddress": "Via della Fonda, 10",
+        "addressLocality": "Noale",
+        "addressRegion": "VE",
+        "postalCode": "30033",
+        "addressCountry": "IT"
+      },
+      "telephone": "+390415802128",
+      "servesCuisine": "Italiana, Birreria",
+      "priceRange": "€€",
+      "openingHoursSpecification": [
+        { "@type": "OpeningHoursSpecification", "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday"], "opens": "12:00", "closes": "14:30" },
+        { "@type": "OpeningHoursSpecification", "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"], "opens": "19:00", "closes": "00:00" }
+      ],
+      "aggregateRating": {
+        "@type": "AggregateRating",
+        "ratingValue": "4.5",
+        "reviewCount": "1496"
+      }
+    }
+  </script>
+
+  <script>
+    (function() {
+      // Menu mobile toggle
+      const hamburger = document.getElementById('hamburgerBtn');
+      const navMenu = document.getElementById('navMenu');
+      hamburger.addEventListener('click', () => navMenu.classList.toggle('active'));
+      document.querySelectorAll('.nav-link').forEach(link => {
+        link.addEventListener('click', () => navMenu.classList.remove('active'));
+      });
+
+      // Modali
+      const prenotaModal = document.getElementById('prenotaModal');
+      const asportoModal = document.getElementById('asportoModal');
+      document.getElementById('openPrenotaModal').addEventListener('click', () => prenotaModal.classList.add('active'));
+      document.getElementById('closePrenota').addEventListener('click', () => prenotaModal.classList.remove('active'));
+      document.getElementById('openAsportoModal').addEventListener('click', () => asportoModal.classList.add('active'));
+      document.getElementById('closeAsporto').addEventListener('click', () => asportoModal.classList.remove('active'));
+      window.addEventListener('click', (e) => {
+        if (e.target === prenotaModal) prenotaModal.classList.remove('active');
+        if (e.target === asportoModal) asportoModal.classList.remove('active');
+      });
+
+      // Form submit (simulazione)
+      document.getElementById('prenotaForm').addEventListener('submit', e => {
+        e.preventDefault();
+        alert('Prenotazione ricevuta! Ti ricontatteremo a breve.');
+        prenotaModal.classList.remove('active');
+      });
+      document.getElementById('asportoForm').addEventListener('submit', e => {
+        e.preventDefault();
+        alert('Richiesta asporto inviata. Ti risponderemo al più presto.');
+        asportoModal.classList.remove('active');
+      });
+
+      // Menu dinamico e filtri
+      const menuItems = [
+        { nome: "Tagliere di Salumi e Formaggi", cat: "all", price: "14€", icons: [] },
+        { nome: "Risotto alla Birra Tempesta", cat: "all", price: "12€", icons: [] },
+        { nome: "Burger Vegetariano", cat: "veg", price: "13€", icons: ["veg"] },
+        { nome: "Bowl Vegano", cat: "vegan", price: "11€", icons: ["vegan"] },
+        { nome: "Pizza Senza Glutine", cat: "gluten", price: "10€", icons: ["gluten-free"] },
+        { nome: "Birra Tempesta IPA", cat: "all", price: "5€", icons: [] },
+        { nome: "Dolce al Cioccolato Vegan", cat: "vegan", price: "7€", icons: ["vegan"] },
+        { nome: "Insalata di Stagione", cat: "veg", price: "9€", icons: ["veg","gluten-free"] }
+      ];
+
+      function renderMenu(filter = 'all') {
+        const grid = document.getElementById('menuGrid');
+        grid.innerHTML = '';
+        menuItems.filter(item => filter === 'all' || item.cat === filter || item.icons.includes(filter)).forEach(item => {
+          const div = document.createElement('div');
+          div.className = 'menu-item';
+          let iconsHtml = '';
+          if(item.icons.includes('veg')) iconsHtml += '<span class="diet-icon veg">V</span>';
+          if(item.icons.includes('vegan')) iconsHtml += '<span class="diet-icon vegan">V+</span>';
+          if(item.icons.includes('gluten-free')) iconsHtml += '<span class="diet-icon gluten-free">GF</span>';
+          div.innerHTML = `<h4>${item.nome}</h4><div class="dietary-icons">${iconsHtml || '–'}</div><p style="font-weight:bold; color:var(--testa-moro);">${item.price}</p>`;
+          grid.appendChild(div);
+        });
+      }
+
+      document.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+          document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+          this.classList.add('active');
+          const filter = this.dataset.filter;
+          renderMenu(filter);
+        });
+      });
+      renderMenu();
+
+      // Animazione finta video birra
+      document.getElementById('fakePlayBtn').addEventListener('click', () => {
+        alert('Video slow‑motion della spillatura della Birra Tempesta in caricamento...');
+      });
+    })();
+  </script>
+</body>
+</html>
